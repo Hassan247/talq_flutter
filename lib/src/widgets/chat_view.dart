@@ -1346,9 +1346,12 @@ class _TalqViewState extends State<TalqView> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      reply.contentType == models.ContentType.image
-                          ? 'Image'
-                          : reply.content,
+                      switch (reply.contentType) {
+                        models.ContentType.image => 'Photo',
+                        models.ContentType.pdf => 'Document',
+                        models.ContentType.audio => 'Voice message',
+                        _ => reply.content,
+                      },
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.subtitleStyle.copyWith(
@@ -1548,7 +1551,7 @@ class _ChatBubble extends StatelessWidget {
     final isImage = _isImageMessage(message, hasAttachment);
     final isAudio = _isAudioMessage(message, hasAttachment);
     final isDocument = _isDocumentMessage(message, hasAttachment, isImage);
-    final attachmentCaption = _attachmentCaption(message);
+    final attachmentCaption = message.caption;
     final timeStr = DateFormat('jm').format(message.createdAt.toLocal());
 
     return Padding(
@@ -2485,30 +2488,6 @@ class _ChatBubble extends StatelessWidget {
         normalized.endsWith('.opus') ||
         normalized.endsWith('.webm') ||
         normalized.contains('/audio/');
-  }
-
-  String _attachmentCaption(models.TalqMessage target) {
-    final cleaned = _stripAttachmentCaption(target.content).trim();
-    if (cleaned.isEmpty) {
-      return '';
-    }
-
-    final fileName = target.fileName?.trim();
-    if (fileName != null && fileName.isNotEmpty && cleaned == fileName) {
-      return '';
-    }
-
-    return cleaned;
-  }
-
-  String _stripAttachmentCaption(String content) {
-    if (content.startsWith('Sent an image:')) {
-      return content.replaceFirst('Sent an image:', '').trim();
-    }
-    if (content.startsWith('Sent a file:')) {
-      return content.replaceFirst('Sent a file:', '').trim();
-    }
-    return content;
   }
 
   Widget _buildStatusTicks() {

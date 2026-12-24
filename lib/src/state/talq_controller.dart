@@ -1123,7 +1123,6 @@ class TalqController extends ChangeNotifier {
 
   /// Picks and sends a file (image or PDF)
   Future<void> sendFile(String filePath, {String? caption}) async {
-    final rawFileName = path.basename(filePath);
     final extension = path.extension(filePath).toLowerCase();
 
     ContentType contentType = ContentType.text;
@@ -1133,28 +1132,15 @@ class TalqController extends ChangeNotifier {
       contentType = ContentType.pdf;
     }
 
-    String fileName = rawFileName;
-    final lower = rawFileName.toLowerCase();
-    final isPickerJunk =
-        lower.startsWith('image_picker_') ||
-        lower.startsWith('scaled_') ||
-        lower.startsWith('tmp_') ||
-        lower.startsWith('temp_');
-    if (contentType == ContentType.image && isPickerJunk) {
-      final now = DateTime.now();
-      String two(int n) => n.toString().padLeft(2, '0');
-      final stamp =
-          '${now.year}${two(now.month)}${two(now.day)}_'
-          '${two(now.hour)}${two(now.minute)}${two(now.second)}';
-      final ext = extension.isEmpty ? '.jpg' : extension;
-      fileName = 'IMG_$stamp$ext';
-    }
+    // Its own name stays on the device. The server gives it its final one.
+    final fileName =
+        (contentType == ContentType.image ? 'photo' : 'document') + extension;
 
     final tempId = 'temp-${DateTime.now().millisecondsSinceEpoch}';
     final trimmedCaption = caption?.trim() ?? '';
     final messageContent = trimmedCaption.isNotEmpty
         ? trimmedCaption
-        : (contentType == ContentType.image ? ' ' : fileName);
+        : (contentType == ContentType.text ? 'Attachment' : ' ');
     final optMsg = TalqMessage(
       id: tempId,
       content: messageContent,

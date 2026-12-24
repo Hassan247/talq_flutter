@@ -458,7 +458,7 @@ class _MessageCard extends StatelessWidget {
     switch (msg.contentType) {
       case ContentType.image:
         leadingIcon = Icon(Icons.photo_camera_rounded, size: 16, color: accent);
-        attachmentLabel = msg.content.trim().isNotEmpty ? msg.content : 'Photo';
+        attachmentLabel = msg.caption.isNotEmpty ? msg.caption : 'Photo';
         break;
       case ContentType.audio:
         leadingIcon = Icon(Icons.mic_rounded, size: 16, color: accent);
@@ -470,7 +470,7 @@ class _MessageCard extends StatelessWidget {
           size: 16,
           color: accent,
         );
-        attachmentLabel = msg.fileName ?? 'Document';
+        attachmentLabel = msg.caption.isNotEmpty ? msg.caption : 'Document';
         break;
       default:
         break;

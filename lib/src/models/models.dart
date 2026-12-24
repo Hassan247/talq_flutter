@@ -116,6 +116,19 @@ class TalqMessage {
     this.editedAt,
   });
 
+  /// What someone wrote with a file. Empty when there is only the file:
+  /// older messages carry its name as their text, which is no caption.
+  String get caption {
+    final text = content.trim();
+    if (contentType == ContentType.text) return text;
+    final isFiller =
+        text.startsWith('Sent an image:') ||
+        text.startsWith('Sent a file:') ||
+        text.startsWith('Sent an audio:') ||
+        text == fileName?.trim();
+    return isFiller ? '' : text;
+  }
+
   factory TalqMessage.fromJson(Map<String, dynamic> json) {
     try {
       return TalqMessage(
