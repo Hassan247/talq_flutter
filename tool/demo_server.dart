@@ -5,6 +5,7 @@
 //     --dart-define=TALQ_HTTP_URL=http://127.0.0.1:4599/graphql \
 //     --dart-define=TALQ_WS_URL=ws://127.0.0.1:4599/graphql
 import 'dart:async';
+import 'dart:io';
 
 import '../test/support/fake_talq_server.dart';
 
@@ -18,6 +19,8 @@ Future<void> main() async {
   server.workspace.addAll({
     'heroSubtitle': 'Ask us anything, or find a quick answer below.',
     'faqHomeDisplayCount': 4,
+    // TALQ_COLOR=#FFD60A tries another company's colour
+    'primaryColor': Platform.environment['TALQ_COLOR'] ?? '#6F2BD9',
   });
   server.faqs = [
     for (final (i, q) in [
