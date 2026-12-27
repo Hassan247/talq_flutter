@@ -26,6 +26,7 @@ struct HelpScreen: View {
                 .padding(.horizontal, 16)
                 .frame(height: 50)
                 .background(look.fill, in: Capsule())
+                .keepsKeyboard()
                 if let problem {
                     Notice(icon: .unlink, title: "Can't load this", text: problem.message, action: "Try again") { tries += 1 }
                 } else if found.isEmpty, !isLoading {

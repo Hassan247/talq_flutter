@@ -123,6 +123,55 @@ struct KeyboardWatch: UIViewRepresentable {
     func updateUIView(_ view: Watcher, context: Context) {}
 }
 
+/// Puts the keyboard away on a tap anywhere outside what is being written.
+/// What was tapped still gets its tap.
+@MainActor
+final class OutsideTap: NSObject, UIGestureRecognizerDelegate {
+    /// Taps on these leave the keyboard up.
+    fileprivate static let keepers = NSHashTable<UIView>.weakObjects()
+    private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+
+    /// On the whole window, so it also hears taps in sheets.
+    func start(in window: UIWindow?) {
+        guard let window, tap.view !== window else { return }
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        window.addGestureRecognizer(tap)
+    }
+
+    func stop() { tap.view?.removeGestureRecognizer(tap) }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var view = touch.view
+        while let here = view {
+            if here is UITextInput { return false }
+            view = here.superview
+        }
+        return !Self.keepers.allObjects.contains { $0.window === gesture.view && $0.bounds.contains(touch.location(in: $0)) }
+    }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    @objc private func tapped() { tap.view?.endEditing(true) }
+}
+
+private struct KeyboardKeeper: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        OutsideTap.keepers.add(view)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+}
+
+extension View {
+    /// Taps here leave the keyboard up.
+    func keepsKeyboard() -> some View { background { KeyboardKeeper() } }
+}
+
 /// One message on the screen, as the fingers find it.
 @MainActor
 final class RowHandle: ObservableObject {

@@ -27,6 +27,7 @@ struct Composer: View {
             }
             .glass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: true)
         }
+        .keepsKeyboard()
         .padding(.horizontal, 12)
         .padding(.top, draft.answering == nil ? 6 : 12)
         .animation(.quick, value: draft.answering?.id)

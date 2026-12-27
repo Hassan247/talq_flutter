@@ -119,8 +119,10 @@ final class BarView: UIView {
         host.view.backgroundColor = .clear
         if #available(iOS 16.4, *) { host.safeAreaRegions = [] }
         addSubview(host.view)
-        // told before the change, so look once it is there
-        Publishers.MergeMany(changes).receive(on: DispatchQueue.main).sink { [weak self] in self?.fit() }.store(in: &watching)
+        // told before the change, so look once it is there, and again when it has been drawn
+        let told = Publishers.MergeMany(changes)
+        told.receive(on: DispatchQueue.main).sink { [weak self] in self?.fit() }.store(in: &watching)
+        told.debounce(for: .milliseconds(80), scheduler: DispatchQueue.main).sink { [weak self] in self?.fit() }.store(in: &watching)
         fit()
     }
 
@@ -191,6 +193,7 @@ final class TalqController: UINavigationController {
     let guide: Guide
     fileprivate private(set) lazy var homeBar = HomeBar(store: store) { [weak self] in self?.leave() }
     private let store: ChatStore
+    private let outsideTap = OutsideTap()
     var onClose: (() -> Void)?
     /// Put inside the app's own screen, which then decides what closing means.
     var onLeave: (() -> Void)?
@@ -225,8 +228,14 @@ final class TalqController: UINavigationController {
 
     override var childForStatusBarStyle: UIViewController? { topViewController }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        outsideTap.start(in: view.window)
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        outsideTap.stop()
         if isBeingDismissed { onClose?() }
     }
 
