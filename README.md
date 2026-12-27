@@ -68,13 +68,19 @@ That's it. Your users can now start conversations and your team can respond from
 
 ### 3. Open chat programmatically
 
-Navigate directly to the conversation list:
+```dart
+TalqChat.open(context);
+```
+
+From a push message, straight to its conversation:
 
 ```dart
-Navigator.of(context, rootNavigator: true).push(
-  MaterialPageRoute(builder: (_) => const RoomsListView()),
-);
+final roomId = TalqChat.roomIdFrom(message.data);
+if (roomId != null) TalqChat.open(context, roomId: roomId);
 ```
+
+On iPhone the chat covers your app instead of being one of its pages. If your
+app locks itself, call `TalqChat.close(context)` when it does.
 
 ### 4. Identify visitors (optional)
 
@@ -161,7 +167,7 @@ TalqSdkScope(
 
 **Android** — No additional setup required. Internet permission is included by default.
 
-**iOS** — Add camera and photo library permissions to `Info.plist` if you want file attachments:
+**iOS** — Needs iOS 15 or later. Add camera and photo library permissions to `Info.plist` if you want file attachments:
 
 ```xml
 <key>NSCameraUsageDescription</key>
