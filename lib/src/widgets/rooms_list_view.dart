@@ -42,24 +42,14 @@ class _RoomsListViewState extends State<RoomsListView> {
   Future<void> _bootstrapHomeData() async {
     final controller = context.read<TalqController>();
 
-    if (controller.isLoading) {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (!mounted) return;
-      return _bootstrapHomeData();
-    }
+    // Does nothing when the host app has already signed the customer in.
+    final wasReady = controller.isReady;
+    await controller.initialize();
+    if (!mounted) return;
+    if (wasReady) unawaited(controller.fetchRooms());
 
-    if (!controller.isInitialized) {
-      await controller.initialize();
-      if (!mounted) return;
-    } else {
-      // Already initialized (e.g. cached state hydrated on cold open).
-      // Refresh rooms in the background so the cached snapshot doesn't go
-      // stale, but don't block the UI on it.
-      unawaited(controller.fetchRooms());
-    }
-
-    // FAQs are returned by initVisitor; only refetch if missing.
-    if (controller.faqs.isEmpty) {
+    // FAQs come with the sign-in; only fetch them if they are missing.
+    if (controller.isReady && controller.faqs.isEmpty) {
       unawaited(controller.fetchFaqs(reload: true));
     }
   }

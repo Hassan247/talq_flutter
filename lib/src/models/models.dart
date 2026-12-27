@@ -90,6 +90,10 @@ class TalqMessage {
   final Map<String, dynamic> reactions;
   final String? localFilePath;
   final bool isUploading;
+
+  /// The message never reached the server. It stays in the thread so the
+  /// customer can send it again or remove it.
+  final bool sendFailed;
   final DateTime? deletedAt;
   final String? deletedBy;
   final DateTime? editedAt;
@@ -111,6 +115,7 @@ class TalqMessage {
     this.reactions = const {},
     this.localFilePath,
     this.isUploading = false,
+    this.sendFailed = false,
     this.deletedAt,
     this.deletedBy,
     this.editedAt,
@@ -184,6 +189,9 @@ class TalqMessage {
   bool get isBot => senderType == SenderType.bot;
   bool get isDeleted => deletedAt != null;
 
+  /// Written on this device and not confirmed by the server yet.
+  bool get isPending => id.startsWith('temp-');
+
   String get displaySenderName {
     if (isMe) return 'You';
     return senderName ?? (isBot ? 'Bot' : 'Support');
@@ -228,6 +236,7 @@ class TalqMessage {
 
   TalqMessage copyWith({
     String? id,
+    String? roomId,
     String? content,
     String? fileUrl,
     String? fileName,
@@ -235,6 +244,7 @@ class TalqMessage {
     bool? isDelivered,
     String? localFilePath,
     bool? isUploading,
+    bool? sendFailed,
     Map<String, dynamic>? reactions,
     DateTime? deletedAt,
     String? deletedBy,
@@ -242,7 +252,7 @@ class TalqMessage {
   }) {
     return TalqMessage(
       id: id ?? this.id,
-      roomId: roomId,
+      roomId: roomId ?? this.roomId,
       content: content ?? this.content,
       senderType: senderType,
       senderName: senderName,
@@ -257,6 +267,7 @@ class TalqMessage {
       reactions: reactions ?? this.reactions,
       localFilePath: localFilePath ?? this.localFilePath,
       isUploading: isUploading ?? this.isUploading,
+      sendFailed: sendFailed ?? this.sendFailed,
       deletedAt: deletedAt ?? this.deletedAt,
       deletedBy: deletedBy ?? this.deletedBy,
       editedAt: editedAt ?? this.editedAt,

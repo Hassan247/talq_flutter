@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:graphql_flutter/graphql_flutter.dart' show QueryResult;
 import 'package:path/path.dart' as path;
 
 import '../core/auth_manager.dart';
@@ -14,7 +15,67 @@ import '../models/models.dart';
 import '../theme/talq_theme.dart';
 import '../workflows/talq_use_cases.dart';
 
+/// Who the host app says the customer is, kept so a sign-in can be repeated.
+class _SignInRequest {
+  final String? firstName;
+  final String? lastName;
+  final String? email;
+  final Map<String, dynamic>? metadata;
+  final String? pushToken;
+
+  const _SignInRequest({
+    this.firstName,
+    this.lastName,
+    this.email,
+    this.metadata,
+    this.pushToken,
+  });
+
+  String? get emailKey {
+    final value = email?.trim().toLowerCase();
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  bool get isEmpty =>
+      firstName == null &&
+      lastName == null &&
+      emailKey == null &&
+      metadata == null &&
+      pushToken == null;
+
+  /// This request, filled in with what [older] knew about the same person.
+  _SignInRequest over(_SignInRequest? older) {
+    if (older == null) return this;
+    if (emailKey != null && emailKey != older.emailKey) {
+      return _SignInRequest(
+        firstName: firstName,
+        lastName: lastName,
+        email: email,
+        metadata: metadata,
+        pushToken: pushToken ?? older.pushToken,
+      );
+    }
+    return _SignInRequest(
+      firstName: firstName ?? older.firstName,
+      lastName: lastName ?? older.lastName,
+      email: email ?? older.email,
+      metadata: metadata ?? older.metadata,
+      pushToken: pushToken ?? older.pushToken,
+    );
+  }
+}
+
+/// The conversation a message belongs to, fixed when it is written. A new
+/// conversation has no [roomId] until its first message creates the room.
+class _Thread {
+  String? roomId;
+  final int draft;
+
+  _Thread(this.roomId, this.draft);
+}
+
 class TalqController extends ChangeNotifier {
+  final TalqClient _client;
   final TalqUseCases _useCases;
 
   List<TalqMessage> _messages = [];
@@ -72,6 +133,40 @@ class TalqController extends ChangeNotifier {
   int _fetchVersion = 0;
   bool _disposed = false;
 
+  /// Goes up when the session is reset, so late answers for the previous
+  /// customer are dropped.
+  int _epoch = 0;
+
+  /// Signed in on the server. [_isInitialized] only means there is something
+  /// to show, which can come from the cache.
+  bool _sessionReady = false;
+  _SignInRequest? _request;
+  Future<void>? _signingIn;
+  String? _sentPushToken;
+  DateTime? _lastReauth;
+  late final Future<void> _hydrated;
+
+  static const Duration _retryFirst = Duration(seconds: 2);
+  static const Duration _retryLongest = Duration(seconds: 30);
+  Timer? _retryTimer;
+  int _retries = 0;
+
+  /// A short drop is not worth telling the customer about.
+  static const Duration _offlineAfter = Duration(seconds: 4);
+  StreamSubscription<bool>? _connectionSubscription;
+  Timer? _offlineTimer;
+  bool _isOffline = false;
+  bool _liveDropped = false;
+  bool _wentToBackground = false;
+
+  /// Counts new conversations, so each has its own identity before it has a
+  /// room. [_draftOpen] is true while one is on screen.
+  int _draft = 0;
+  bool _draftOpen = false;
+  final Map<int, Future<TalqRoom>> _draftRooms = {};
+  List<TalqMessage> _unsentDraft = [];
+  int _tempCount = 0;
+
   TalqMessage? _pendingNotification;
   Timer? _notificationTimer;
 
@@ -79,9 +174,13 @@ class TalqController extends ChangeNotifier {
   TalqWidgetConfig _widgetConfig = TalqWidgetConfig.defaults;
 
   TalqController(TalqClient client)
-    : _useCases = TalqUseCases.fromClient(client) {
+    : _client = client,
+      _useCases = TalqUseCases.fromClient(client) {
     _loadCachedTheme();
-    _hydrateFromCache();
+    _hydrated = _hydrateFromCache();
+    _connectionSubscription = client.connectionChanges.listen(
+      _onConnectionChange,
+    );
   }
 
   /// Pick a contrasting text color (white on dark, near-black on light) for
@@ -186,6 +285,17 @@ class TalqController extends ChangeNotifier {
 
   bool get isLoading => _isLoading;
   bool get isInitialized => _isInitialized;
+
+  /// Signed in on the server, so messages can be sent. [isInitialized] is
+  /// already true while only the last visit's content is showing.
+  bool get isReady => _sessionReady;
+
+  /// The connection has been down for a few seconds.
+  bool get isOffline => _isOffline;
+
+  /// The conversation takes no more messages.
+  bool get isConversationClosed =>
+      _roomStatus == RoomStatus.resolved || _roomStatus == RoomStatus.closed;
   String? get errorMessage => _errorMessage;
   TalqVisitor? get visitor => _visitor;
   TalqWorkspace? get workspace => _workspace;
@@ -359,14 +469,63 @@ class TalqController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Call this when the app lifecycle changes
+  /// Call this when the app lifecycle changes. [TalqSdkScope] does it for you.
   void setLifecycleState(AppLifecycleState state) {
+    if (state == _lifecycleState) return;
     _lifecycleState = state;
-    if (state == AppLifecycleState.resumed &&
-        _isChatVisible &&
-        _roomId != null) {
-      markAsRead();
+    if (state == AppLifecycleState.paused) _wentToBackground = true;
+    if (state != AppLifecycleState.resumed) return;
+
+    if (_wentToBackground) {
+      _wentToBackground = false;
+      // The system may have cut the connection without telling us.
+      if (_sessionReady) _restartLive();
+      _catchUp();
     }
+    if (_isChatVisible && _roomId != null) unawaited(markAsRead());
+  }
+
+  void _onConnectionChange(bool connected) {
+    if (_disposed) return;
+    if (!connected) {
+      _liveDropped = true;
+      _offlineTimer ??= Timer(_offlineAfter, () => _setOffline(true));
+      return;
+    }
+    _setOffline(false);
+    if (_liveDropped) {
+      _liveDropped = false;
+      _catchUp();
+    }
+  }
+
+  void _setOffline(bool value) {
+    _offlineTimer?.cancel();
+    _offlineTimer = null;
+    if (_isOffline == value) return;
+    _isOffline = value;
+    notifyListeners();
+  }
+
+  /// Fetches what may have been missed while the connection was down.
+  void _catchUp() {
+    if (_disposed || _lifecycleState != AppLifecycleState.resumed) return;
+    if (!_sessionReady) {
+      if (_request != null) unawaited(_signIn(quiet: true));
+      return;
+    }
+    unawaited(_fetchRooms(quiet: true));
+    if (_messagesRoomId != null && _messagesRoomId == _roomId) {
+      unawaited(_fetchMessages(roomId: _messagesRoomId, quiet: true));
+    }
+  }
+
+  /// Runs [action] in a moment, unless the session has ended by then.
+  void _soon(void Function() action) {
+    final epoch = _epoch;
+    Future.delayed(const Duration(seconds: 5), () {
+      if (!_disposed && epoch == _epoch) action();
+    });
   }
 
   /// Call this when the chat view becomes visible (mounted/resumed)
@@ -384,7 +543,9 @@ class TalqController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Initializes the talq session
+  /// Signs the customer in and connects the chat. Safe to call often: it only
+  /// goes to the server when there is someone new to identify, a new push token,
+  /// or no session yet. When the connection is bad it keeps trying by itself.
   Future<void> initialize({
     String? firstName,
     String? lastName,
@@ -393,194 +554,282 @@ class TalqController extends ChangeNotifier {
     Map<String, dynamic>? metadata,
     String? pushToken,
   }) async {
-    // Re-initialise when a newly-supplied email differs from the one we last
-    // identified with. The backend merges visitors by email, so skipping that
-    // call strands the visitor's history on their old device-scoped id — which
-    // is why past conversations vanished on a new device or app version.
-    // (Cache hydration also flips _isInitialized, so without this check the
-    // email never reached the backend after the very first run.)
-    final normalizedEmail = email?.trim().toLowerCase();
-    final needsIdentify =
-        normalizedEmail != null && normalizedEmail != _identifiedEmail;
-    if (_isInitialized && _workspace != null && !needsIdentify) return;
-    if (_isLoading) return;
+    final asked = _SignInRequest(
+      firstName: firstName,
+      lastName: lastName,
+      email: email,
+      metadata: metadata,
+      pushToken: pushToken,
+    );
+    final request = asked.over(_request);
+    if (_request == null || !asked.isEmpty) _request = request;
 
-    _clearError(notify: true);
+    if (_needsSignIn(request)) await _signIn();
+    if (currentPage != null && _sessionReady) {
+      unawaited(updatePage(currentPage));
+    }
+  }
+
+  bool _needsSignIn(_SignInRequest request) {
+    if (!_sessionReady) return true;
+    // The server merges customers by email, so a new email has to reach it or
+    // their history stays on another device.
+    if (request.emailKey != null && request.emailKey != _identifiedEmail) {
+      return true;
+    }
+    final push = request.pushToken;
+    return push != null && push.isNotEmpty && push != _sentPushToken;
+  }
+
+  Future<void> _signIn({bool quiet = false}) {
+    final current = _signingIn;
+    if (current != null) return current;
+    late final Future<void> run;
+    run = _runSignIn(quiet: quiet).whenComplete(() {
+      if (identical(_signingIn, run)) _signingIn = null;
+    });
+    return _signingIn = run;
+  }
+
+  Future<void> _runSignIn({required bool quiet}) async {
+    _SignInRequest request;
+    bool ok;
+    do {
+      request = _request ?? const _SignInRequest();
+      ok = await _signInOnce(request, quiet: quiet);
+      // Someone may have been identified while this was under way.
+    } while (!_disposed &&
+        !identical(request, _request ?? request) &&
+        (!ok || _needsSignIn(_request!)));
+  }
+
+  Future<bool> _signInOnce(
+    _SignInRequest request, {
+    required bool quiet,
+  }) async {
+    final epoch = _epoch;
+    _retryTimer?.cancel();
+    if (!quiet) _clearError();
     _isLoading = true;
-    final capturedVersion = _fetchVersion;
     notifyListeners();
 
     try {
-      await _useCases.initializeClient();
+      await _hydrated;
+      await _forgetSomeoneElse(request.emailKey);
 
       final deviceId = await AuthManager.getDeviceId();
-      final platform = AuthManager.getPlatform();
       final deviceInfo = await DeviceInfoCollector.collect();
-      final devicePayload = deviceInfo.isNotEmpty
-          ? {
-              'deviceModel': deviceInfo['deviceModel'],
-              'osVersion': deviceInfo['osVersion'],
-              'appVersion': deviceInfo['appVersion'],
-              'browser': deviceInfo['browser'],
-              'browserVersion': deviceInfo['browserVersion'],
-              'browserLanguage': deviceInfo['browserLanguage'],
-              'os': deviceInfo['os'],
-            }
-          : null;
-      debugPrint(
-        '[TalqController] Starting initVisitor (email: ${email ?? "<null>"}, deviceId: $deviceId)...',
-      );
 
       final result = await _useCases.initVisitor(
         deviceId: deviceId,
-        platform: platform,
-        firstName: firstName,
-        lastName: lastName,
-        email: email,
-        metadata: metadata,
-        pushToken: pushToken,
-        deviceInfo: devicePayload,
+        platform: AuthManager.getPlatform(),
+        firstName: request.firstName,
+        lastName: request.lastName,
+        email: request.email,
+        metadata: request.metadata,
+        pushToken: request.pushToken,
+        deviceInfo: deviceInfo.isEmpty
+            ? null
+            : {
+                'deviceModel': deviceInfo['deviceModel'],
+                'osVersion': deviceInfo['osVersion'],
+                'appVersion': deviceInfo['appVersion'],
+                'browser': deviceInfo['browser'],
+                'browserVersion': deviceInfo['browserVersion'],
+                'browserLanguage': deviceInfo['browserLanguage'],
+                'os': deviceInfo['os'],
+              },
       );
+      if (_disposed || epoch != _epoch) return false;
+      if (result.hasException) throw result.exception!;
 
-      debugPrint(
-        '[TalqController] initVisitor result hasException: ${result.hasException}',
-      );
-
-      if (result.hasException) {
-        debugPrint(
-          '[TalqController] initVisitor exception: ${result.exception}',
-        );
-        // Only mark as initialized when we already have *some* data to render
-        // (cached workspace from a previous session). Otherwise leave the
-        // skeleton up so the user doesn't see a row of empty white cards.
-        if (_workspace != null) {
-          _isInitialized = true;
-          _identifiedEmail = normalizedEmail ?? _identifiedEmail;
-        }
-        _setError(
-          result.exception,
-          fallbackMessage: 'Unable to start chat right now.',
-        );
-        return;
+      final data = result.data!['initVisitor'] as Map<String, dynamic>;
+      await AuthManager.saveToken(data['token']);
+      if (_disposed || epoch != _epoch) return false;
+      _onSignedIn(data, request);
+      return true;
+    } catch (error) {
+      if (_disposed || epoch != _epoch) return false;
+      debugPrint('[TalqController] sign-in failed: $error');
+      // With a cached workspace there is something to show. Without one the
+      // skeleton stays up instead of a row of empty cards.
+      if (_workspace != null) _isInitialized = true;
+      if (TalqErrorMapper.isConnectionProblem(error)) {
+        _setOffline(true);
+        _retrySignIn();
       }
-
-      final authData = result.data!['initVisitor'];
-      await AuthManager.saveToken(authData['token']);
-      _visitor = TalqVisitor.fromJson(authData['visitor']);
-
-      final ws = TalqWorkspace.fromJson(authData['workspace']);
-      final avatars = (authData['agentAvatars'] as List?)?.cast<String>() ?? [];
-      _workspace = ws.copyWith(agentAvatars: avatars);
-
-      // Persist last-good workspace + agentAvatars for next cold open.
-      unawaited(
-        TalqCache.saveWorkspace(
-          Map<String, dynamic>.from(authData['workspace'] as Map),
-          agentAvatars: avatars,
-        ),
-      );
-
-      if (_workspace!.primaryColor.isNotEmpty) {
-        try {
-          final c = TalqTheme.fromHex(_workspace!.primaryColor);
-          _theme = _theme.copyWith(
-            primaryColor: c,
-            userBubbleColor: c,
-            userTextColor: _onPrimary(c),
-            resolvedTextColor: TalqTheme.resolvedAccentFor(c),
-            resolvedBackgroundColor: TalqTheme.resolvedSurfaceFor(c),
-          );
-          AuthManager.savePrimaryColor(_workspace!.primaryColor);
-        } catch (_) {
-          // invalid hex, keep default
-        }
-      }
-
-      final List faqsList = authData['faqs'] ?? [];
-      _faqs = faqsList.map((f) => TalqFAQ.fromJson(f)).toList();
-      unawaited(
-        TalqCache.saveFaqs(
-          faqsList
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList(),
-        ),
-      );
-
-      final List roomsList = authData['visitor']['rooms'] ?? [];
-      final newRooms = roomsList.map((r) => TalqRoom.fromJson(r)).toList();
-      unawaited(
-        TalqCache.saveRooms(
-          roomsList
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList(),
-        ),
-      );
-
-      if (capturedVersion != _fetchVersion) {
-        return;
-      }
-
-      _rooms = newRooms;
-      _sortRooms();
-      _syncVisibleRoomCount(reset: true);
-
-      if (_rooms.isNotEmpty) {
-        final activeRoom = _rooms.firstWhere(
-          (r) => r.status == RoomStatus.open || r.status == RoomStatus.assigned,
-          orElse: () => _rooms.first,
-        );
-        _roomId = activeRoom.id;
-        _roomStatus = activeRoom.status;
-        _rating = activeRoom.rating;
-        _ratingComment = activeRoom.ratingComment;
-        _isRatingSubmitted = activeRoom.rating != null;
-
-        if (_roomStatus == RoomStatus.resolved) {
-          _showRatingPrompt = _rating == null;
-        }
-      }
-
-      await _useCases.initializeClient();
-
-      if (_roomId != null) {
-        unawaited(fetchMessages(roomId: _roomId));
-      }
-
-      _startMessageSubscription();
-      _startWorkspaceSubscription();
-      if (_roomId != null) {
-        _startTypingSubscription();
-      }
-
-      if (currentPage != null) {
-        unawaited(updatePage(currentPage));
-      }
-
-      _isInitialized = true;
-      _clearError();
-      // Refresh server-driven config in the background; non-blocking.
-      unawaited(fetchWidgetConfig());
-    } catch (e) {
-      // Same rationale as the result.hasException branch above.
-      if (_workspace != null) {
-        _isInitialized = true;
-      }
-      _setError(e, fallbackMessage: 'Unable to start chat right now.');
+      _setError(error, fallbackMessage: 'Unable to start chat right now.');
+      return false;
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      if (epoch == _epoch) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
+  }
+
+  /// Tries again after a bad connection, waiting longer each time.
+  void _retrySignIn() {
+    _retryTimer?.cancel();
+    final wait = _retryFirst * math.pow(2, math.min(_retries++, 4)).toInt();
+    _retryTimer = Timer(wait > _retryLongest ? _retryLongest : wait, () {
+      // In the background, coming back to the app tries instead.
+      if (_disposed || _lifecycleState == AppLifecycleState.paused) return;
+      if (!_sessionReady) unawaited(_signIn(quiet: true));
+    });
+  }
+
+  /// Signs in again after the server turned the session down.
+  Future<bool> _signInAgain() async {
+    final last = _lastReauth;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 30)) {
+      return false;
+    }
+    _lastReauth = DateTime.now();
+    await _signIn(quiet: true);
+    return _sessionReady;
+  }
+
+  /// Runs a request, and once more with a fresh session if this one expired.
+  Future<QueryResult> _withSession(Future<QueryResult> Function() call) async {
+    final result = await call();
+    if (!TalqErrorMapper.isUnauthorized(result.exception)) return result;
+    return await _signInAgain() ? await call() : result;
+  }
+
+  /// Drops cached conversations that belong to another customer on this phone.
+  Future<void> _forgetSomeoneElse(String? emailKey) async {
+    if (emailKey == null) return;
+    final owner = await TalqCache.getOwner();
+    if (owner == null || owner == emailKey) return;
+    _forgetConversations();
+    await TalqCache.saveRooms(const []);
+    notifyListeners();
+  }
+
+  void _forgetConversations() {
+    _fetchVersion++;
+    _rooms = [];
+    _visibleRoomCount = 0;
+    _messages = [];
+    _messageCache.clear();
+    _messagesRoomId = null;
+    _roomId = null;
+    _roomStatus = RoomStatus.open;
+    _rating = null;
+    _ratingComment = null;
+    _isRatingSubmitted = false;
+    _showRatingPrompt = false;
+    _isAgentTyping = false;
+    _replyingTo = null;
+    _pendingNotification = null;
+    _draft++;
+    _draftOpen = false;
+    _draftRooms.clear();
+    _unsentDraft = [];
+  }
+
+  void _onSignedIn(Map<String, dynamic> data, _SignInRequest request) {
+    final visitor = TalqVisitor.fromJson(data['visitor']);
+    if (_visitor != null && _visitor!.id != visitor.id) _forgetConversations();
+    _visitor = visitor;
+
+    final workspaceJson = Map<String, dynamic>.from(data['workspace'] as Map);
+    final avatars = (data['agentAvatars'] as List?)?.cast<String>() ?? [];
+    _workspace = TalqWorkspace.fromJson(
+      workspaceJson,
+    ).copyWith(agentAvatars: avatars);
+    _applyBrandColor();
+    unawaited(TalqCache.saveWorkspace(workspaceJson, agentAvatars: avatars));
+
+    final faqs = _maps(data['faqs']);
+    _faqs = faqs.map(TalqFAQ.fromJson).toList();
+    unawaited(TalqCache.saveFaqs(faqs));
+
+    _setRooms(_maps(data['visitor']['rooms']), resetVisibleWindow: true);
+    if (request.emailKey != null) {
+      unawaited(TalqCache.saveOwner(request.emailKey!));
+    }
+
+    _sessionReady = true;
+    _isInitialized = true;
+    _identifiedEmail = request.emailKey;
+    _sentPushToken = request.pushToken ?? _sentPushToken;
+    _retries = 0;
+    _setOffline(false);
+    _clearError();
+
+    // Get the latest conversation ready, unless one is already on screen.
+    if (_roomId == null && !_isChatVisible && !_draftOpen) {
+      _pickLatestRoom();
+    }
+    _restartLive();
+    final openRoom = _roomId;
+    if (openRoom != null) {
+      unawaited(_fetchMessages(roomId: openRoom, quiet: true));
+    }
+    unawaited(fetchWidgetConfig());
+  }
+
+  void _pickLatestRoom() {
+    if (_rooms.isEmpty) return;
+    final room = _rooms.firstWhere(
+      (r) => r.status == RoomStatus.open || r.status == RoomStatus.assigned,
+      orElse: () => _rooms.first,
+    );
+    _roomId = room.id;
+    _roomStatus = room.status;
+    _rating = room.rating;
+    _ratingComment = room.ratingComment;
+    _isRatingSubmitted = room.rating != null;
+  }
+
+  void _applyBrandColor() {
+    final hex = _workspace?.primaryColor ?? '';
+    if (hex.isEmpty) return;
+    try {
+      final c = TalqTheme.fromHex(hex);
+      _theme = _theme.copyWith(
+        primaryColor: c,
+        userBubbleColor: c,
+        userTextColor: _onPrimary(c),
+        resolvedTextColor: TalqTheme.resolvedAccentFor(c),
+        resolvedBackgroundColor: TalqTheme.resolvedSurfaceFor(c),
+      );
+      unawaited(AuthManager.savePrimaryColor(hex));
+    } catch (_) {
+      // Not a colour: keep the current theme.
+    }
+  }
+
+  static List<Map<String, dynamic>> _maps(dynamic list) => (list as List? ?? [])
+      .whereType<Map>()
+      .map((e) => Map<String, dynamic>.from(e))
+      .toList();
+
+  void _setRooms(
+    List<Map<String, dynamic>> json, {
+    bool resetVisibleWindow = false,
+  }) {
+    _rooms = json.map(TalqRoom.fromJson).toList();
+    _sortRooms();
+    _syncVisibleRoomCount(reset: resetVisibleWindow);
+    unawaited(TalqCache.saveRooms(json));
   }
 
   /// Prepares the controller for a new conversation locally without creating a room on the backend.
   /// The room will be created when the first message is sent.
   void prepareNewConversation() {
     _fetchVersion++;
+    _keepUnsentDraft();
+    _draft++;
+    _draftOpen = true;
     _roomId = null;
     _messagesRoomId = null;
-    _messages = [];
+    // What could not be sent last time is still there to send again.
+    _messages = _unsentDraft;
+    _unsentDraft = [];
     _hasMoreMessages = false;
     _isRoomLoading = false;
     _roomStatus = RoomStatus.open;
@@ -594,6 +843,13 @@ class TalqController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _keepUnsentDraft() {
+    if (!_draftOpen) return;
+    _draftOpen = false;
+    final failed = _messages.where((m) => m.sendFailed).toList();
+    if (failed.isNotEmpty) _unsentDraft = failed;
+  }
+
   /// Forces creation of a brand new conversation on the backend
   Future<void> startNewConversation() async {
     if (!_isInitialized) {
@@ -605,7 +861,7 @@ class TalqController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final result = await _useCases.startNewConversation();
+      final result = await _withSession(_useCases.startNewConversation);
       if (result.hasException) {
         _setError(
           result.exception,
@@ -635,7 +891,7 @@ class TalqController extends ChangeNotifier {
       _cacheCurrentRoomMessages();
 
       _startTypingSubscription();
-      _startMessageSubscription();
+      _ensureLive();
 
       _clearError();
       notifyListeners();
@@ -651,27 +907,29 @@ class TalqController extends ChangeNotifier {
   }
 
   /// Refreshes the list of visitor rooms
-  Future<void> fetchRooms({bool resetVisibleWindow = false}) async {
+  Future<void> fetchRooms({bool resetVisibleWindow = false}) =>
+      _fetchRooms(resetVisibleWindow: resetVisibleWindow);
+
+  /// [quiet] refreshes in the background: a failure is not the customer's
+  /// problem, they still have what was there before.
+  Future<void> _fetchRooms({
+    bool resetVisibleWindow = false,
+    bool quiet = false,
+  }) async {
     if (!_isFetchingMoreRooms) _roomsExhausted = false;
-    final result = await _useCases.fetchRooms();
+    final epoch = _epoch;
+    final result = await _withSession(_useCases.fetchRooms);
+    if (_disposed || epoch != _epoch) return;
     if (!result.hasException) {
-      _clearError(notify: true);
-      final List roomsList = result.data?['visitorRooms'] ?? [];
-      _rooms = roomsList.map((r) => TalqRoom.fromJson(r)).toList();
-      _sortRooms();
-      _syncVisibleRoomCount(reset: resetVisibleWindow);
-      unawaited(
-        TalqCache.saveRooms(
-          roomsList
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList(),
-        ),
+      if (!quiet) _clearError();
+      _setRooms(
+        _maps(result.data?['visitorRooms']),
+        resetVisibleWindow: resetVisibleWindow,
       );
       notifyListeners();
       return;
     }
-
+    if (quiet || _rooms.isNotEmpty) return;
     _setError(
       result.exception,
       fallbackMessage: 'Unable to load conversations right now.',
@@ -702,25 +960,28 @@ class TalqController extends ChangeNotifier {
 
   /// Completely resets the current session and visitor identity
   Future<void> resetSession() async {
+    _epoch++;
+    _retryTimer?.cancel();
+    _retries = 0;
+    _signingIn = null;
+    _request = null;
+    _sessionReady = false;
+    _isInitialized = false;
+    _identifiedEmail = null;
+    _sentPushToken = null;
+    _lastReauth = null;
+    _visitor = null;
+    _isRoomLoading = false;
+    _isFetchingMoreRooms = false;
+    _isLoading = false;
+    _liveDropped = false;
+    _forgetConversations();
+    _stopLive();
+    _setOffline(false);
+    notifyListeners();
+    _client.closeLiveConnection();
     await AuthManager.resetSession();
     await TalqCache.clear();
-    _isInitialized = false;
-    _visitor = null;
-    _roomId = null;
-    _messagesRoomId = null;
-    _rooms = [];
-    _visibleRoomCount = 0;
-    _isFetchingMoreRooms = false;
-    _messages = [];
-    _messageCache.clear();
-    _isRoomLoading = false;
-    _isLoading = false;
-    _messageSubscription?.cancel();
-    _messageUpdatedSubscription?.cancel();
-    _typingSubscription?.cancel();
-    _roomSubscription?.cancel();
-    _workspaceSubscription?.cancel();
-    notifyListeners();
   }
 
   Future<void> fetchMoreRooms() async {
@@ -758,7 +1019,14 @@ class TalqController extends ChangeNotifier {
   }
 
   /// Fetches conversation history for a specific room or the active one
-  Future<void> fetchMessages({String? roomId, bool isLoadMore = false}) async {
+  Future<void> fetchMessages({String? roomId, bool isLoadMore = false}) =>
+      _fetchMessages(roomId: roomId, isLoadMore: isLoadMore);
+
+  Future<void> _fetchMessages({
+    String? roomId,
+    bool isLoadMore = false,
+    bool quiet = false,
+  }) async {
     final targetRoomId = roomId ?? _roomId;
     if (targetRoomId == null) return;
 
@@ -775,6 +1043,7 @@ class TalqController extends ChangeNotifier {
     } else {
       _fetchVersion++;
       if (isSwitchingRoom) {
+        _keepUnsentDraft();
         _roomId = targetRoomId;
         _messagesRoomId = targetRoomId;
         _hasMoreMessages = false;
@@ -825,18 +1094,25 @@ class TalqController extends ChangeNotifier {
     }
 
     String? afterCursor;
-    if (isLoadMore && _messages.isNotEmpty) {
-      afterCursor = _messages.last.id;
+    if (isLoadMore) {
+      for (final message in _messages.reversed) {
+        if (message.isPending) continue;
+        afterCursor = message.id;
+        break;
+      }
     }
 
     if (!isLoadMore) {
-      markAsDelivered(targetRoomId);
+      unawaited(markAsDelivered(targetRoomId));
     }
 
-    final result = await _useCases.fetchRoomMessages(
-      roomId: targetRoomId,
-      afterCursor: afterCursor,
+    final result = await _withSession(
+      () => _useCases.fetchRoomMessages(
+        roomId: targetRoomId,
+        afterCursor: afterCursor,
+      ),
     );
+    if (_disposed) return;
 
     // Discard any response that is not for the room currently open. This must
     // be keyed on the room ALONE: several call sites reassign _roomId without
@@ -846,14 +1122,15 @@ class TalqController extends ChangeNotifier {
     // Room-only is also what fixes the opposite bug: two racing fetches for the
     // SAME room may both apply, instead of both being thrown away and leaving
     // the thread empty.
-    if (!isLoadMore && targetRoomId != _roomId) {
-      return;
-    }
-
-    _isFetchingMore = false;
+    if (isLoadMore) _isFetchingMore = false;
+    if (targetRoomId != _roomId || targetRoomId != _messagesRoomId) return;
 
     if (result.hasException) {
       _isRoomLoading = false;
+      if (quiet && _messages.isNotEmpty) {
+        notifyListeners();
+        return;
+      }
       _setError(
         result.exception,
         fallbackMessage: isLoadMore
@@ -875,11 +1152,10 @@ class TalqController extends ChangeNotifier {
       return;
     }
 
-    _clearError();
+    if (!quiet) _clearError();
     final messagesData = roomData['messages'];
     final List edges = messagesData?['edges'] ?? [];
     final pageInfo = messagesData?['pageInfo'];
-    final List eventList = roomData['events'] ?? [];
 
     List<TalqMessage> newMessages = [];
 
@@ -901,19 +1177,11 @@ class TalqController extends ChangeNotifier {
     );
 
     if (!isLoadMore) {
-      final assignedEvents = eventList
-          .where((e) => e['type'] == 'ROOM_ASSIGNED')
-          .toList();
-      for (int i = 1; i < assignedEvents.length; i++) {
-        // event injection skipped for pagination stability
-      }
-
       if (roomId != null) {
-        await _fetchRoomStatus();
-        _startTypingSubscription();
+        await _fetchRoomStatus(quiet: quiet);
+        if (_disposed || targetRoomId != _roomId) return;
       }
-
-      _startMessageSubscription();
+      _ensureLive();
     }
 
     _cacheMessagesForRoom(targetRoomId, _messages);
@@ -925,7 +1193,8 @@ class TalqController extends ChangeNotifier {
     }
   }
 
-  /// Sends a new message
+  /// Sends a new message. It shows at once, and stays in the conversation
+  /// marked as not sent if it cannot be delivered: see [retryMessage].
   Future<void> sendMessage(
     String content, {
     ContentType contentType = ContentType.text,
@@ -934,191 +1203,15 @@ class TalqController extends ChangeNotifier {
     String? tempId,
   }) async {
     if (content.trim().isEmpty && fileUrl == null) return;
-
-    final effectiveTempId =
-        tempId ?? 'temp-${DateTime.now().millisecondsSinceEpoch}';
-    final replyToId = _replyingTo?.id;
-    final optimisticCreatedAt = DateTime.now();
-
-    if (tempId == null) {
-      final optMsg = TalqMessage(
-        id: effectiveTempId,
+    await _send(
+      _newMessage(
         content: content,
-        senderType: SenderType.visitor,
         contentType: contentType,
         fileUrl: fileUrl,
         fileName: fileName,
-        createdAt: optimisticCreatedAt,
-        replyTo: _replyingTo,
-      );
-
-      _messages.insert(0, optMsg);
-      _replyingTo = null;
-      _cacheCurrentRoomMessages();
-      notifyListeners();
-    }
-
-    if (_roomId == null) {
-      try {
-        final createResult = await _useCases.startNewConversation();
-        if (createResult.hasException) {
-          _setError(
-            createResult.exception,
-            fallbackMessage: 'Unable to start a new conversation right now.',
-          );
-          if (tempId == null) {
-            _messages.removeWhere((m) => m.id == effectiveTempId);
-            notifyListeners();
-          }
-          return;
-        }
-
-        final roomData = createResult.data!['startNewConversation'];
-        final newRoom = TalqRoom.fromJson(roomData);
-
-        _rooms.insert(0, newRoom);
-        _sortRooms();
-        _roomId = newRoom.id;
-        _messagesRoomId = newRoom.id;
-        _roomStatus = newRoom.status;
-        _showRatingPrompt = false;
-        _isRatingSubmitted = false;
-        _startTypingSubscription();
-        _startMessageSubscription();
-      } catch (e) {
-        _setError(
-          e,
-          fallbackMessage: 'Unable to start a new conversation right now.',
-        );
-        if (tempId == null) {
-          _messages.removeWhere((m) => m.id == effectiveTempId);
-          notifyListeners();
-        }
-        return;
-      }
-    }
-
-    if (_roomId != null) {
-      final roomIdx = _rooms.indexWhere((r) => r.id == _roomId);
-      if (roomIdx != -1) {
-        final room = _rooms[roomIdx];
-        final previewMsg = tempId != null
-            ? _messages.firstWhere((m) => m.id == tempId)
-            : TalqMessage(
-                id: effectiveTempId,
-                content: content,
-                senderType: SenderType.visitor,
-                contentType: contentType,
-                fileUrl: fileUrl,
-                fileName: fileName,
-                createdAt: optimisticCreatedAt,
-                replyTo: null,
-              );
-
-        _rooms[roomIdx] = TalqRoom(
-          id: room.id,
-          status: room.status,
-          unreadCount: room.unreadCount,
-          visitorUnreadCount: room.visitorUnreadCount,
-          lastMessageAt: previewMsg.createdAt,
-          lastMessage: previewMsg,
-          createdAt: room.createdAt,
-          rating: room.rating,
-          ratingComment: room.ratingComment,
-          assigneeName: room.assigneeName,
-          assigneeAvatarUrl: room.assigneeAvatarUrl,
-        );
-        _sortRooms();
-      }
-    }
-    _cacheCurrentRoomMessages();
-    notifyListeners();
-
-    final result = await _useCases.sendVisitorMessage(
-      roomId: _roomId,
-      content: content,
-      contentType: contentType,
-      fileUrl: fileUrl,
-      fileName: fileName,
-      replyToId: replyToId,
+        tempId: tempId,
+      ),
     );
-
-    if (result.hasException) {
-      debugPrint('[TalqController] sendMessage failed: ${result.exception}');
-      _setError(
-        result.exception,
-        fallbackMessage: 'Unable to send message right now.',
-      );
-
-      if (tempId != null) {
-        _markMessageUploadFailed(effectiveTempId);
-      } else {
-        _messages.removeWhere((m) => m.id == effectiveTempId);
-      }
-      _cacheCurrentRoomMessages();
-      notifyListeners();
-      return;
-    }
-
-    final index = _messages.indexWhere((m) => m.id == effectiveTempId);
-    if (index != -1) {
-      final oldMsg = _messages[index];
-      final data = result.data!['sendVisitorMessage'];
-      final realMessage = TalqMessage.fromJson(data);
-
-      final persistedMessage = TalqMessage(
-        id: realMessage.id,
-        roomId: realMessage.roomId,
-        content: realMessage.content,
-        senderType: realMessage.senderType,
-        senderName: realMessage.senderName,
-        senderAvatarUrl: realMessage.senderAvatarUrl,
-        contentType: realMessage.contentType,
-        fileUrl: realMessage.fileUrl,
-        fileName: realMessage.fileName,
-        createdAt: realMessage.createdAt,
-        isRead: realMessage.isRead || oldMsg.isRead,
-        isDelivered: realMessage.isDelivered || oldMsg.isDelivered,
-        replyTo: realMessage.replyTo,
-        reactions: realMessage.reactions,
-      );
-
-      _messages[index] = persistedMessage;
-      _messages = _mergeMessagesNewestFirst(
-        localMessages: _messages,
-        serverMessages: const [],
-      );
-
-      if (_roomId == null) {
-        _roomId = data['room']['id'];
-        _messagesRoomId = _roomId;
-        _startTypingSubscription();
-      }
-
-      final roomIdx = _rooms.indexWhere((r) => r.id == _roomId);
-      if (roomIdx != -1) {
-        final room = _rooms[roomIdx];
-        _rooms[roomIdx] = TalqRoom(
-          id: room.id,
-          status: room.status,
-          unreadCount: room.unreadCount,
-          visitorUnreadCount: room.visitorUnreadCount,
-          lastMessageAt: realMessage.createdAt,
-          lastMessage: realMessage,
-          createdAt: room.createdAt,
-          rating: room.rating,
-          ratingComment: room.ratingComment,
-          assigneeName: room.assigneeName,
-          assigneeAvatarUrl: room.assigneeAvatarUrl,
-        );
-        _sortRooms();
-      }
-
-      _cacheCurrentRoomMessages();
-      notifyListeners();
-    }
-
-    _clearError(notify: true);
   }
 
   /// Picks and sends a file (image or PDF)
@@ -1136,56 +1229,241 @@ class TalqController extends ChangeNotifier {
     final fileName =
         (contentType == ContentType.image ? 'photo' : 'document') + extension;
 
-    final tempId = 'temp-${DateTime.now().millisecondsSinceEpoch}';
     final trimmedCaption = caption?.trim() ?? '';
-    final messageContent = trimmedCaption.isNotEmpty
-        ? trimmedCaption
-        : (contentType == ContentType.text ? 'Attachment' : ' ');
-    final optMsg = TalqMessage(
-      id: tempId,
-      content: messageContent,
+    await _send(
+      _newMessage(
+        content: trimmedCaption.isNotEmpty
+            ? trimmedCaption
+            : (contentType == ContentType.text ? 'Attachment' : ' '),
+        contentType: contentType,
+        fileName: fileName,
+        localFilePath: filePath,
+      ),
+    );
+  }
+
+  /// Sends a message that failed once more.
+  Future<void> retryMessage(String messageId) async {
+    final index = _messages.indexWhere(
+      (m) => m.id == messageId && m.sendFailed,
+    );
+    if (index == -1) return;
+    final message = _messages[index].copyWith(
+      sendFailed: false,
+      isUploading: true,
+    );
+    _clearError();
+    await _send(message, isRetry: true);
+  }
+
+  /// Removes a message that failed, without sending it.
+  void discardMessage(String messageId) {
+    final before = _messages.length;
+    _messages = _messages
+        .where((m) => m.id != messageId || !m.sendFailed)
+        .toList();
+    if (_messages.length == before) return;
+    _cacheCurrentRoomMessages();
+    _clearError();
+    notifyListeners();
+    if (_roomId != null) unawaited(_fetchRooms(quiet: true));
+  }
+
+  TalqMessage _newMessage({
+    required String content,
+    required ContentType contentType,
+    String? fileUrl,
+    String? fileName,
+    String? localFilePath,
+    String? tempId,
+  }) {
+    final now = DateTime.now();
+    return TalqMessage(
+      id: tempId ?? 'temp-${now.millisecondsSinceEpoch}-${_tempCount++}',
+      roomId: _roomId,
+      content: content,
       senderType: SenderType.visitor,
       contentType: contentType,
-      localFilePath: filePath,
-      isUploading: true,
+      fileUrl: fileUrl,
       fileName: fileName,
-      createdAt: DateTime.now(),
+      localFilePath: localFilePath,
+      isUploading: true,
+      createdAt: now,
       replyTo: _replyingTo,
     );
+  }
 
-    _messages.insert(0, optMsg);
-    _replyingTo = null;
-    _cacheCurrentRoomMessages();
+  Future<void> _send(TalqMessage message, {bool isRetry = false}) async {
+    // Where it goes is settled now. The customer can open another chat while a
+    // photo uploads, and it must still land in this one.
+    final thread = _Thread(_roomId, _draft);
+    final epoch = _epoch;
+    if (!isRetry) _replyingTo = null;
+    _putMessage(thread, message);
     notifyListeners();
 
     try {
-      final fileUrl = await _useCases.uploadFile(
-        filePath,
-        overrideFileName: fileName,
-      );
+      final localFile = message.localFilePath;
+      if (localFile != null && message.fileUrl == null) {
+        final url = await _upload(localFile, message.fileName);
+        // Kept, so sending again does not upload it again.
+        message = message.copyWith(fileUrl: url);
+        _putMessage(thread, message);
+      }
 
-      await sendMessage(
-        messageContent,
-        contentType: contentType,
-        fileUrl: fileUrl,
-        fileName: fileName,
-        tempId: tempId,
+      thread.roomId ??= await _roomForDraft(thread.draft);
+      final roomId = thread.roomId!;
+      _showInRoomList(roomId, message);
+      notifyListeners();
+
+      final result = await _withSession(
+        () => _useCases.sendVisitorMessage(
+          roomId: roomId,
+          content: message.content,
+          contentType: message.contentType,
+          fileUrl: message.fileUrl,
+          fileName: message.fileName,
+          replyToId: message.replyTo?.id,
+        ),
       );
-    } catch (e) {
-      debugPrint('[TalqController] sendFile failed: $e');
-      _setError(e, fallbackMessage: 'Unable to upload file right now.');
-      _markMessageUploadFailed(tempId);
+      if (_disposed || epoch != _epoch) return;
+      if (result.hasException) throw result.exception!;
+
+      final sent = TalqMessage.fromJson(result.data!['sendVisitorMessage']);
+      _replaceMessage(thread, message.id, sent);
+      _showInRoomList(roomId, sent);
+      _clearError();
+      notifyListeners();
+    } catch (error) {
+      if (_disposed || epoch != _epoch) return;
+      debugPrint('[TalqController] message not sent: $error');
+      final failed = message.copyWith(sendFailed: true, isUploading: false);
+      if (thread.roomId == null && !_isOnScreen(thread)) {
+        // They left before the conversation existed. It waits for the next one.
+        _unsentDraft = [failed, ..._unsentDraft];
+      } else if (_putMessage(thread, failed, onlyIfThere: true)) {
+        if (thread.roomId != null) _showInRoomList(thread.roomId!, failed);
+      }
+      _setError(error, fallbackMessage: 'Unable to send message right now.');
       notifyListeners();
     }
   }
 
-  void _markMessageUploadFailed(String tempId) {
-    final index = _messages.indexWhere((m) => m.id == tempId);
-    if (index == -1) return;
+  Future<String> _upload(String filePath, String? fileName) async {
+    Future<String> upload() =>
+        _useCases.uploadFile(filePath, overrideFileName: fileName);
+    try {
+      return await upload();
+    } catch (error) {
+      if (!TalqErrorMapper.isUnauthorized(error) || !await _signInAgain()) {
+        rethrow;
+      }
+      return upload();
+    }
+  }
 
-    final failedMessage = _messages[index];
-    _messages[index] = failedMessage.copyWith(isUploading: false);
-    _cacheCurrentRoomMessages();
+  /// The room of a new conversation. Messages sent quickly one after another
+  /// share it, instead of each opening their own.
+  Future<String> _roomForDraft(int draft) async {
+    final creating = _draftRooms[draft] ??= _createRoom(draft);
+    try {
+      return (await creating).id;
+    } catch (_) {
+      if (identical(_draftRooms[draft], creating)) {
+        unawaited(_draftRooms.remove(draft));
+      }
+      rethrow;
+    }
+  }
+
+  Future<TalqRoom> _createRoom(int draft) async {
+    final epoch = _epoch;
+    final result = await _withSession(_useCases.startNewConversation);
+    if (result.hasException) throw result.exception!;
+    final room = TalqRoom.fromJson(result.data!['startNewConversation']);
+    if (_disposed || epoch != _epoch) return room;
+
+    if (!_rooms.any((r) => r.id == room.id)) _rooms.insert(0, room);
+    _sortRooms();
+    if (_roomId == null && _draft == draft) {
+      _draftOpen = false;
+      _roomId = room.id;
+      _messagesRoomId = room.id;
+      _roomStatus = room.status;
+      _showRatingPrompt = false;
+      _isRatingSubmitted = false;
+      _startTypingSubscription();
+      _ensureLive();
+    }
+    return room;
+  }
+
+  bool _isOnScreen(_Thread thread) => thread.roomId == null
+      ? _roomId == null && _draft == thread.draft
+      : _messagesRoomId == thread.roomId;
+
+  void _editThread(
+    _Thread thread,
+    List<TalqMessage> Function(List<TalqMessage> messages) edit,
+  ) {
+    if (_isOnScreen(thread)) {
+      _messages = edit(List.of(_messages));
+      _cacheCurrentRoomMessages();
+    } else if (thread.roomId != null) {
+      final cached = _messageCache[thread.roomId];
+      if (cached != null) _messageCache[thread.roomId!] = edit(List.of(cached));
+    }
+  }
+
+  /// Adds the message, or updates it in place. With [onlyIfThere] a message
+  /// that has since arrived another way is not brought back.
+  bool _putMessage(
+    _Thread thread,
+    TalqMessage message, {
+    bool onlyIfThere = false,
+  }) {
+    final own = message.copyWith(roomId: thread.roomId);
+    var put = false;
+    _editThread(thread, (messages) {
+      final index = messages.indexWhere((m) => m.id == message.id);
+      if (index != -1) {
+        messages[index] = own;
+        put = true;
+      } else if (!onlyIfThere) {
+        messages.insert(0, own);
+        put = true;
+      }
+      return messages;
+    });
+    return put;
+  }
+
+  void _replaceMessage(_Thread thread, String tempId, TalqMessage sent) {
+    _editThread(thread, (messages) {
+      final index = messages.indexWhere((m) => m.id == tempId);
+      if (index == -1) return messages;
+      final old = messages[index];
+      messages[index] = sent.copyWith(
+        isRead: sent.isRead || old.isRead,
+        isDelivered: sent.isDelivered || old.isDelivered,
+        // Shown from the phone, so the picture does not load again.
+        localFilePath: old.localFilePath,
+      );
+      return _mergeMessagesNewestFirst(
+        localMessages: messages,
+        serverMessages: const [],
+      );
+    });
+  }
+
+  void _showInRoomList(String roomId, TalqMessage message) {
+    final index = _rooms.indexWhere((r) => r.id == roomId);
+    if (index == -1) return;
+    _rooms[index] = _rooms[index].copyWith(
+      lastMessageAt: message.createdAt,
+      lastMessage: message,
+    );
+    _sortRooms();
   }
 
   /// Notifies the backend that the visitor is typing
@@ -1202,13 +1480,9 @@ class TalqController extends ChangeNotifier {
       page: page,
     );
     if (result.hasException) {
-      _setError(
-        result.exception,
-        fallbackMessage: 'Unable to update page status right now.',
-      );
+      debugPrint('[TalqController] page not updated: ${result.exception}');
       return;
     }
-    _clearError();
 
     if (_visitor != null) {
       _visitor = _visitor!.copyWith(currentPage: page);
@@ -1242,23 +1516,51 @@ class TalqController extends ChangeNotifier {
       }
     }
 
+    // Receipts are sent again by the next refresh, so a failure stays quiet.
     final result = await _useCases.markMessagesAsRead(_roomId!);
     if (result.hasException) {
-      _setError(
-        result.exception,
-        fallbackMessage: 'Unable to mark messages as read right now.',
-      );
+      debugPrint('[TalqController] not marked as read: ${result.exception}');
     }
   }
 
   Future<void> markAsDelivered(String roomID) async {
     final result = await _useCases.markMessagesAsDelivered(roomID);
     if (result.hasException) {
-      _setError(
-        result.exception,
-        fallbackMessage: 'Unable to update delivery status right now.',
+      debugPrint(
+        '[TalqController] not marked as delivered: ${result.exception}',
       );
     }
+  }
+
+  void _stopLive() {
+    for (final subscription in [
+      _messageSubscription,
+      _messageUpdatedSubscription,
+      _typingSubscription,
+      _roomSubscription,
+      _workspaceSubscription,
+    ]) {
+      unawaited(subscription?.cancel());
+    }
+    _messageSubscription = null;
+    _messageUpdatedSubscription = null;
+    _typingSubscription = null;
+    _roomSubscription = null;
+    _workspaceSubscription = null;
+  }
+
+  void _ensureLive() {
+    if (_messageSubscription == null) _startMessageSubscription();
+    if (_workspaceSubscription == null) _startWorkspaceSubscription();
+  }
+
+  /// Opens a new live connection, with the session that is current now.
+  void _restartLive() {
+    _stopLive();
+    _client.closeLiveConnection();
+    _startMessageSubscription();
+    _startWorkspaceSubscription();
+    if (_roomId != null) _startTypingSubscription();
   }
 
   void _startMessageSubscription() {
@@ -1304,7 +1606,8 @@ class TalqController extends ChangeNotifier {
           if (newMessage.roomId == _roomId && _messagesRoomId == _roomId) {
             final existingIdx = _messages.indexWhere((m) {
               return m.id == newMessage.id ||
-                  (m.id.startsWith('temp-') &&
+                  (m.isPending &&
+                      m.contentType == newMessage.contentType &&
                       m.content == newMessage.content &&
                       m.senderType == newMessage.senderType);
             });
@@ -1326,6 +1629,7 @@ class TalqController extends ChangeNotifier {
                 isDelivered: newMessage.isDelivered || oldMsg.isDelivered,
                 replyTo: newMessage.replyTo,
                 reactions: newMessage.reactions,
+                localFilePath: oldMsg.localFilePath,
               );
               _messages[existingIdx] = persistedMessage;
             } else {
@@ -1355,12 +1659,9 @@ class TalqController extends ChangeNotifier {
       },
       onError: (error) {
         debugPrint('[TalqController] Message Subscription Error: $error');
-        _setError(
-          error,
-          fallbackMessage: 'Live updates interrupted. Pull to refresh.',
-        );
-        Future.delayed(const Duration(seconds: 5), () {
-          if (!_disposed) _startMessageSubscription();
+        _soon(() {
+          _startMessageSubscription();
+          _catchUp();
         });
       },
     );
@@ -1434,9 +1735,7 @@ class TalqController extends ChangeNotifier {
             debugPrint(
               '[TalqController] Message Updated Subscription Error: $error',
             );
-            Future.delayed(const Duration(seconds: 5), () {
-              if (!_disposed) _startMessageUpdatedSubscription();
-            });
+            _soon(_startMessageUpdatedSubscription);
           },
         );
   }
@@ -1513,7 +1812,7 @@ class TalqController extends ChangeNotifier {
 
             bool changed = false;
             final updatedMessages = _messages.map((m) {
-              if (m.senderType == SenderType.visitor) {
+              if (m.senderType == SenderType.visitor && !m.isPending) {
                 bool shouldMarkRead = false;
                 bool shouldMarkDelivered = false;
 
@@ -1535,21 +1834,9 @@ class TalqController extends ChangeNotifier {
                 if ((shouldMarkRead && !m.isRead) ||
                     (shouldMarkDelivered && !m.isDelivered)) {
                   changed = true;
-                  return TalqMessage(
-                    id: m.id,
-                    roomId: m.roomId,
-                    content: m.content,
-                    senderType: m.senderType,
-                    senderName: m.senderName,
-                    senderAvatarUrl: m.senderAvatarUrl,
-                    contentType: m.contentType,
-                    fileUrl: m.fileUrl,
-                    fileName: m.fileName,
-                    createdAt: m.createdAt,
+                  return m.copyWith(
                     isRead: m.isRead || shouldMarkRead,
                     isDelivered: m.isDelivered || shouldMarkDelivered,
-                    replyTo: m.replyTo,
-                    reactions: m.reactions,
                   );
                 }
               }
@@ -1571,9 +1858,7 @@ class TalqController extends ChangeNotifier {
       },
       onError: (error) {
         debugPrint('[TalqController] Room Subscription Error: $error');
-        Future.delayed(const Duration(seconds: 5), () {
-          if (!_disposed) _startRoomSubscription();
-        });
+        _soon(_startRoomSubscription);
       },
     );
   }
@@ -1581,44 +1866,26 @@ class TalqController extends ChangeNotifier {
   void _startWorkspaceSubscription() {
     _workspaceSubscription?.cancel();
 
-    _workspaceSubscription = _useCases.subscribeVisitorWorkspaceUpdated().listen(
-      (result) {
-        if (result.data != null) {
-          final wsData = result.data!['visitorWorkspaceUpdated'];
-          final newWorkspace = TalqWorkspace.fromJson(wsData);
+    _workspaceSubscription = _useCases
+        .subscribeVisitorWorkspaceUpdated()
+        .listen(
+          (result) {
+            if (result.data != null) {
+              final wsData = result.data!['visitorWorkspaceUpdated'];
+              final newWorkspace = TalqWorkspace.fromJson(wsData);
 
-          final avatars = _workspace?.agentAvatars ?? [];
-          _workspace = newWorkspace.copyWith(agentAvatars: avatars);
+              final avatars = _workspace?.agentAvatars ?? [];
+              _workspace = newWorkspace.copyWith(agentAvatars: avatars);
 
-          if (_workspace!.primaryColor.isNotEmpty) {
-            try {
-              final c = TalqTheme.fromHex(_workspace!.primaryColor);
-              _theme = _theme.copyWith(
-                primaryColor: c,
-                userBubbleColor: c,
-                userTextColor: _onPrimary(c),
-                resolvedTextColor: TalqTheme.resolvedAccentFor(c),
-                resolvedBackgroundColor: TalqTheme.resolvedSurfaceFor(c),
-              );
-              AuthManager.savePrimaryColor(_workspace!.primaryColor);
-              debugPrint(
-                '[TalqController] Theme updated: primaryColor=${_workspace!.primaryColor}',
-              );
-            } catch (_) {
-              // invalid hex, keep current theme
+              _applyBrandColor();
+              notifyListeners();
             }
-          }
-
-          notifyListeners();
-        }
-      },
-      onError: (error) {
-        debugPrint('[TalqController] Workspace Subscription Error: $error');
-        Future.delayed(const Duration(seconds: 5), () {
-          if (!_disposed) _startWorkspaceSubscription();
-        });
-      },
-    );
+          },
+          onError: (error) {
+            debugPrint('[TalqController] Workspace Subscription Error: $error');
+            _soon(_startWorkspaceSubscription);
+          },
+        );
   }
 
   void _startTypingSubscription() {
@@ -1646,9 +1913,7 @@ class TalqController extends ChangeNotifier {
           },
           onError: (error) {
             debugPrint('[TalqController] Typing Subscription Error: $error');
-            Future.delayed(const Duration(seconds: 5), () {
-              if (!_disposed) _startTypingSubscription();
-            });
+            _soon(_startTypingSubscription);
           },
         );
   }
@@ -1712,12 +1977,13 @@ class TalqController extends ChangeNotifier {
     return !result.hasException;
   }
 
-  Future<void> _fetchRoomStatus() async {
+  Future<void> _fetchRoomStatus({bool quiet = false}) async {
     if (_roomId == null) return;
     final capturedVersion = _fetchVersion;
-    final result = await _useCases.fetchRoomStatus(_roomId!);
+    final roomId = _roomId!;
+    final result = await _useCases.fetchRoomStatus(roomId);
 
-    if (capturedVersion != _fetchVersion) {
+    if (capturedVersion != _fetchVersion || roomId != _roomId) {
       return;
     }
 
@@ -1728,16 +1994,16 @@ class TalqController extends ChangeNotifier {
       _rating = roomData['rating'];
       _ratingComment = roomData['ratingComment'];
       _isRatingSubmitted = roomData['rating'] != null;
-      if (_roomStatus == RoomStatus.resolved && _rating == null) {
+      // A refresh in the background must not bring back a prompt they closed.
+      if (!quiet && _roomStatus == RoomStatus.resolved && _rating == null) {
         _showRatingPrompt = true;
       }
       notifyListeners();
       return;
     }
 
-    _setError(
-      result.exception,
-      fallbackMessage: 'Unable to refresh room status right now.',
+    debugPrint(
+      '[TalqController] room status not refreshed: ${result.exception}',
     );
   }
 
@@ -1749,11 +2015,11 @@ class TalqController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _messageSubscription?.cancel();
-    _messageUpdatedSubscription?.cancel();
-    _typingSubscription?.cancel();
-    _roomSubscription?.cancel();
-    _workspaceSubscription?.cancel();
+    _stopLive();
+    unawaited(_connectionSubscription?.cancel());
+    _client.closeLiveConnection();
+    _retryTimer?.cancel();
+    _offlineTimer?.cancel();
     _typingTimer?.cancel();
     _notificationTimer?.cancel();
     super.dispose();

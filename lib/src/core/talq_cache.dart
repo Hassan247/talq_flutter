@@ -24,6 +24,7 @@ class TalqCache {
   static const _roomsKey = 'talq_cache_rooms_v1';
   static const _faqsKey = 'talq_cache_faqs_v1';
   static const _widgetConfigKey = 'talq_cache_widget_config_v1';
+  static const _ownerKey = 'talq_cache_owner_v1';
 
   static Future<void> _writeJson(String key, Object? value) async {
     try {
@@ -115,6 +116,16 @@ class TalqCache {
     return null;
   }
 
+  // Owner -------------------------------------------------------------------
+  /// Email of the customer whose rooms are cached, so the next person to sign
+  /// in on this phone is never shown them.
+  static Future<void> saveOwner(String email) => _writeJson(_ownerKey, email);
+
+  static Future<String?> getOwner() async {
+    final v = await _readJson(_ownerKey);
+    return v is String ? v : null;
+  }
+
   /// Wipes all cached SDK state — used when the visitor identity is reset.
   static Future<void> clear() async {
     for (final key in [
@@ -123,6 +134,7 @@ class TalqCache {
       _roomsKey,
       _faqsKey,
       _widgetConfigKey,
+      _ownerKey,
     ]) {
       try {
         await _storage.delete(key: key);

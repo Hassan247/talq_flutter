@@ -32,7 +32,8 @@ class TalqSdkScope extends StatefulWidget {
   State<TalqSdkScope> createState() => _TalqSdkScopeState();
 }
 
-class _TalqSdkScopeState extends State<TalqSdkScope> {
+class _TalqSdkScopeState extends State<TalqSdkScope>
+    with WidgetsBindingObserver {
   late final TalqController _controller;
   late final bool _ownsController;
   TalqBloc? _bloc;
@@ -40,6 +41,7 @@ class _TalqSdkScopeState extends State<TalqSdkScope> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? TalqController(widget.client);
     if (widget.provideBloc) {
@@ -48,7 +50,13 @@ class _TalqSdkScopeState extends State<TalqSdkScope> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _controller.setLifecycleState(state);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (_bloc != null) {
       unawaited(_bloc!.close());
     }

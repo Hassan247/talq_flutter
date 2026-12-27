@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:graphql_flutter/graphql_flutter.dart';
 
 class TalqErrorMapper {
@@ -30,6 +33,21 @@ class TalqErrorMapper {
       'jwt',
       '401',
     ]);
+  }
+
+  /// True when the request never got a proper answer: no network, a timeout or
+  /// a server that is down. Trying again later can work.
+  static bool isConnectionProblem(Object? error) {
+    if (error is OperationException) {
+      final link = error.linkException;
+      if (error.graphqlErrors.isNotEmpty || link == null) return false;
+      if (link is HttpLinkServerException) {
+        final status = link.response.statusCode;
+        return status >= 500 || status == 408 || status == 429;
+      }
+      return true;
+    }
+    return error is TimeoutException || error is SocketException;
   }
 
   static String _extractMessage(Object? error) {

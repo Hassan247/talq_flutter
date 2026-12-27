@@ -25,7 +25,16 @@ class TalqClient {
     ),
   );
 
-  late GraphQLClient client;
+  /// Ready to use as soon as the [TalqClient] exists. The visitor token is read
+  /// for each request, so it never has to be rebuilt after a sign-in.
+  late GraphQLClient client = _buildClient();
+
+  late _LiveLink _live = _newLiveLink();
+  final StreamController<bool> _connection = StreamController<bool>.broadcast();
+
+  /// True when the live connection comes up, false when it is lost.
+  Stream<bool> get connectionChanges => _connection.stream;
+
   final Dio _dio;
   final http.Client _graphqlHttpClient;
   final String httpUrl;
@@ -85,59 +94,64 @@ class TalqClient {
     }
   }
 
-  /// Initializes the GraphQL client with proper links and authentication
+  /// Kept for hosts that call it; the client builds itself when first used.
   Future<void> init() async {
-    debugPrint(
-      '[TalqClient] initializing with httpUrl: $httpUrl, wsUrl: $wsUrl',
-    );
+    client;
+  }
 
-    final httpHeaders = <String, String>{'X-Api-Key': apiKey};
+  /// Drops the live connection. The next subscription opens a new one, with
+  /// the token that is current by then.
+  void closeLiveConnection() {
+    final old = _live;
+    // Replaced at once: closing a dead socket can take a while, and nothing new
+    // may start on it in the meantime.
+    _live = _newLiveLink();
+    unawaited(old.dispose().catchError((_) {}));
+  }
 
-    final HttpLink httpLink = HttpLink(
-      httpUrl,
-      defaultHeaders: httpHeaders,
-      httpClient: _graphqlHttpClient,
-    );
-
-    final AuthLink authLink = AuthLink(
-      getToken: () async {
-        final token = await AuthManager.getToken();
-        return token != null ? 'Bearer $token' : null;
-      },
-    );
-
-    final WebSocketLink wsLink = WebSocketLink(
+  _LiveLink _newLiveLink() {
+    return _LiveLink(
       wsUrl,
+      onChange: (connected) {
+        if (!_connection.isClosed) _connection.add(connected);
+      },
       config: SocketClientConfig(
         autoReconnect: true,
         inactivityTimeout: const Duration(seconds: 30),
         initialPayload: () async {
           final token = await AuthManager.getToken();
-          final payload = <String, String>{'X-Api-Key': apiKey};
-          if (token != null && token.isNotEmpty) {
-            payload['Authorization'] = 'Bearer $token';
-          }
-          return payload;
+          return <String, String>{
+            'X-Api-Key': apiKey,
+            if (token != null && token.isNotEmpty)
+              'Authorization': 'Bearer $token',
+          };
         },
       ),
     );
+  }
 
-    final Link link = Link.split(
-      (request) => request.isSubscription,
-      wsLink,
-      authLink.concat(httpLink),
+  GraphQLClient _buildClient() {
+    final httpLink = HttpLink(
+      httpUrl,
+      defaultHeaders: {'X-Api-Key': apiKey},
+      httpClient: _graphqlHttpClient,
     );
-    try {
-      client = GraphQLClient(
-        cache: GraphQLCache(store: InMemoryStore()),
-        link: link,
-        queryRequestTimeout: _receiveTimeout,
-      );
-      debugPrint('[TalqClient] Successfully initialized with link.');
-    } catch (e) {
-      debugPrint('[TalqClient] Error initializing GraphQL client: $e');
-      rethrow;
-    }
+
+    return GraphQLClient(
+      cache: GraphQLCache(store: InMemoryStore()),
+      link: Link.split(
+        (request) => request.isSubscription,
+        // Looked up for each request, because it is replaced on reconnecting.
+        Link.function((request, [forward]) => _live.request(request)),
+        AuthLink(
+          getToken: () async {
+            final token = await AuthManager.getToken();
+            return token != null ? 'Bearer $token' : null;
+          },
+        ).concat(httpLink),
+      ),
+      queryRequestTimeout: _receiveTimeout,
+    );
   }
 
   /// Helper to perform mutations
@@ -217,6 +231,32 @@ class TalqClient {
     }
 
     return response.data ?? const <int>[];
+  }
+}
+
+/// A [WebSocketLink] that says when its connection comes and goes.
+class _LiveLink extends WebSocketLink {
+  final void Function(bool connected) onChange;
+  StreamSubscription<SocketConnectionState>? _states;
+
+  _LiveLink(super.url, {required this.onChange, super.config});
+
+  @override
+  void connectOrReconnect() {
+    _states?.cancel();
+    super.connectOrReconnect();
+    // A new socket reports "not connected" before it has even tried.
+    _states = getSocketClient?.connectionState.skip(1).listen((state) {
+      if (state == SocketConnectionState.connected) onChange(true);
+      if (state == SocketConnectionState.notConnected) onChange(false);
+    });
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _states?.cancel();
+    _states = null;
+    await super.dispose();
   }
 }
 
