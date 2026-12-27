@@ -244,10 +244,7 @@ internal fun ChatLine(room: Room, workspace: Workspace?, isFirst: Boolean, isLas
     val isNew = room.unread > 0
     if (person != null) Face(person.name, person.avatarUrl, 48) else if (workspace != null) CompanyMark(workspace, 48)
     Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Words(person?.name ?: workspace?.name ?: "Support", 16, if (isNew) Bold else Semibold, lines = 1, modifier = Modifier.weight(1f, false))
-            if (room.status.isClosed) Words("Closed", 11.5, Semibold, look.secondary, Modifier.background(look.fill, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp))
-        }
+        Words(person?.name ?: workspace?.name ?: "Support", 16, if (isNew) Bold else Semibold, lines = 1)
         val text = when {
             last == null -> "No messages yet"
             last.sender == Sender.SYSTEM -> Timeline.systemText(last.content)
@@ -257,7 +254,10 @@ internal fun ChatLine(room: Room, workspace: Workspace?, isFirst: Boolean, isLas
     }
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Words(Times.short(room.latest), 12.5, if (isNew) Semibold else Regular, if (isNew) look.accent else look.secondary)
-        if (isNew) Count(room.unread)
+        if (isNew || room.status.isClosed) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (room.status.isClosed) Words("Closed", 11.5, Semibold, look.secondary, Modifier.background(look.fill, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp))
+            if (isNew) Count(room.unread)
+        }
     }
 }
 

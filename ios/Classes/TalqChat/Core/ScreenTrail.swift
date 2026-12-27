@@ -21,6 +21,8 @@ final class ScreenTrail {
 
     private static let most = 30
 
+    var hasScreen: Bool { current != nil }
+
     /// `pause` is how long screens gather before they go out. `beat` is how
     /// often it says that the customer is still there.
     init(pause: TimeInterval = 5, beat: TimeInterval = 300) {

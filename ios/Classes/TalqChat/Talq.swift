@@ -1,4 +1,5 @@
 import Combine
+import os
 import SwiftUI
 import UIKit
 
@@ -39,6 +40,7 @@ public final class Talq {
     public var isOpen: Bool { controller != nil }
 
     private(set) var store: ChatStore?
+    let pages = OpenPages()
     private var setup: Setup?
     private var banner: BannerWindow?
     private weak var controller: TalqController?
@@ -49,7 +51,9 @@ public final class Talq {
         let server: URL
     }
 
-    private init() {}
+    private init() {
+        pages.send = { [weak self] in self?.store?.trail.show($0) }
+    }
 
     /// Call once, as the app starts. `identityToken` is asked for a token your
     /// own server signed, each time the chat signs the customer in. Give nil when
@@ -84,24 +88,29 @@ public final class Talq {
             center.publisher(for: name).sink { [weak store] _ in MainActor.assumeIsolated { store?.setActive(isActive) } }.store(in: &watching)
         }
         onUnreadChange?(store.unread)
+        pages.tell()
     }
 
     /// Says who the customer is, and signs them in. Safe to call often, as
     /// when the push token changes.
     public func identify(email: String? = nil, firstName: String? = nil, lastName: String? = nil, metadata: [String: String]? = nil, pushToken: String? = nil) {
-        store?.identify(Identity(email: email, firstName: firstName, lastName: lastName, metadata: metadata, pushToken: pushToken))
+        guard let store = ready("identify") else { return }
+        store.identify(Identity(email: email, firstName: firstName, lastName: lastName, metadata: metadata, pushToken: pushToken))
+        // signing out forgot where they were, and they may still be there
+        if !store.trail.hasScreen { pages.tell() }
     }
 
     /// The customer opened this screen of your app, as "Send money". The agent
     /// helping them sees where they are, and where they were. Send only the
-    /// screen's name: never amounts, or what the customer typed.
-    public func screen(_ name: String) { store?.trail.show(name) }
+    /// screen's name: never amounts, or what the customer typed. In SwiftUI,
+    /// `talqScreen` on each page also knows when the customer goes back.
+    public func screen(_ name: String) { ready("screen")?.trail.show(name) }
 
     /// Gets a new signed identity, as after signing in to your app.
-    public func refreshIdentity() async -> Bool { await store?.renew() ?? false }
+    public func refreshIdentity() async -> Bool { await ready("refreshIdentity")?.renew() ?? false }
 
     /// Fetches the chats again.
-    public func refresh() async { await store?.refreshRooms() }
+    public func refresh() async { await ready("refresh")?.refreshRooms() }
 
     /// Shows the chat over the app. `roomId` opens one conversation, as from a
     /// push message. `onShown` is told once it covers the app, or false when it
@@ -134,7 +143,7 @@ public final class Talq {
     /// The chat to put inside a screen of your own. `onLeave` is called when
     /// the customer closes it.
     public func makeViewController(roomId: String? = nil, onLeave: @escaping () -> Void) -> UIViewController? {
-        guard let store else { return nil }
+        guard let store = ready("makeViewController") else { return nil }
         Task { await store.start() }
         let new = TalqController(store: store, roomId: roomId)
         new.overrideUserInterfaceStyle = appearance
@@ -155,11 +164,24 @@ public final class Talq {
         ImageStore.shared.clear()
         DocumentStore.shared.clear()
     }
+
+    /// The chat, if it is set up. A debug build says in the log when it is not.
+    private func ready(_ call: String) -> ChatStore? {
+        #if DEBUG
+        if store == nil {
+            Logger(subsystem: "app.usetalq.chat", category: "setup")
+                .warning("Talq.shared.\(call, privacy: .public) did nothing: call Talq.shared.configure first.")
+        }
+        #endif
+        return store
+    }
 }
 
 public extension View {
-    /// Tells the agent helping the customer that they are on this screen.
-    func talqScreen(_ name: String) -> some View { onAppear { Talq.shared.screen(name) } }
+    /// Tells the agent helping the customer that they are on this page, and
+    /// where they are again once they go back, change tab or close a sheet.
+    /// Put it on every page, tab and sheet worth knowing about.
+    func talqScreen(_ name: String) -> some View { modifier(PageMark(name: name)) }
 }
 
 private extension UIApplication {

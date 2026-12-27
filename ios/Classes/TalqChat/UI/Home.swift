@@ -9,10 +9,16 @@ struct HomeScreen: View {
     /// The first card has come up to the bar, so what is in it needs glass behind it.
     @State private var isPastHero = false
     @State private var hasArrived = false
+    @State private var heroHeight: CGFloat = 0
+    @State private var cardsHeight: CGFloat = 0
 
     private static let shownChats = 2
     /// How far the first card lies over the colour.
     private static let cardLift: CGFloat = 44
+    /// Between the bar and the first card, once the welcome has gone.
+    private static let gap: CGFloat = 8
+    /// Between the bar and the welcome.
+    private static let wordsTop: CGFloat = 32
     private var isOnHero: Bool { store.workspace != nil && !isPastHero }
 
     var body: some View {
@@ -56,50 +62,56 @@ struct HomeScreen: View {
     }
 
     private func page(_ workspace: Workspace, _ safe: EdgeInsets, height: CGFloat) -> some View {
-        ScrollView(showsIndicators: false) {
+        // how far to scroll until the first card is right under the bar
+        let fold = max(0, heroHeight - Self.cardLift - safe.top - Self.gap)
+        let foot = max(safe.bottom, 16) + 6
+        // a page that scrolls at all can go all the way there
+        let scrolls = heroHeight + cardsHeight - Self.cardLift + 30 + 20 + foot > height
+        return ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 hero(workspace, safe)
+                    .onSize { heroHeight = $0.height }
                 VStack(alignment: .leading, spacing: 28) {
                     start(workspace).arriving(hasArrived, 0)
                     if !store.rooms.isEmpty { chats.arriving(hasArrived, 1) }
                     if workspace.showsFaqs, !store.faqs.isEmpty { help(workspace).arriving(hasArrived, 2) }
                 }
                 .frame(maxWidth: 640)
+                .onSize { cardsHeight = $0.height }
                 .padding(.horizontal, 16)
                 // the first card lies half over the colour
                 .padding(.top, -Self.cardLift)
                 // at the foot of the screen, however little there is above it
                 Spacer(minLength: 30)
-                PoweredBy().padding(.bottom, max(safe.bottom, 16) + 6)
+                PoweredBy().padding(.bottom, foot)
             }
-            .frame(minHeight: height)
+            .frame(minHeight: scrolls ? height + fold : height)
         }
         .coordinateSpace(name: "home")
+        .settling(at: fold)
         .plainEdges()
         .onAppear { hasArrived = true }
     }
 
     private func hero(_ workspace: Workspace, _ safe: EdgeInsets) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let words = VStack(alignment: .leading, spacing: 10) {
             Text(workspace.welcome).font(.title(34)).accessibilityAddTraits(.isHeader)
             if !workspace.subtitle.isEmpty { Text(workspace.subtitle).font(.text(17)).opacity(0.82) }
         }
         .fixedSize(horizontal: false, vertical: true)
         .foregroundColor(look.onHero)
-        .padding(.trailing, 40)
-        .mask {
-            // the words are gone before they reach the bar
+        return words.hidden().overlay(alignment: .topLeading) {
+            // they stay behind as the page goes up, and are gone before they
+            // reach the bar or the first card reaches them
             GeometryReader { space in
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
-                    Color.black.frame(height: space.size.height + 200)
-                }
-                .offset(y: safe.top + 2 - space.frame(in: .named("home")).minY)
+                let up = max(0, safe.top + Self.wordsTop - space.frame(in: .named("home")).minY)
+                words.offset(y: up * 0.6).opacity(Double(1 - up / 70))
             }
         }
+        .padding(.trailing, 40)
         .frame(maxWidth: 632, alignment: .leading)
         .padding(.horizontal, 20)
-        .padding(.top, safe.top + 32)
+        .padding(.top, safe.top + Self.wordsTop)
         .padding(.bottom, 76)
         .frame(maxWidth: .infinity)
         .background { HeroColor() }
@@ -179,6 +191,25 @@ struct HomeScreen: View {
             .padding(.bottom, 4)
             .card(look)
         }
+    }
+}
+
+private extension View {
+    /// Comes to rest with the welcome either in full or gone, never between.
+    @ViewBuilder
+    func settling(at fold: CGFloat) -> some View {
+        if #available(iOS 17, *) { scrollTargetBehavior(Settling(fold: fold)) } else { self }
+    }
+}
+
+@available(iOS 17, *)
+private struct Settling: ScrollTargetBehavior {
+    let fold: CGFloat
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let y = target.rect.minY
+        guard y > 0, y < fold else { return }
+        target.rect.origin.y = y < fold / 2 ? 0 : fold
     }
 }
 
@@ -314,13 +345,13 @@ struct ChatLine: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(name).font(.text(16.5, room.unread > 0 ? .bold : .semibold)).lineLimit(1)
-                        if room.status.isClosed { Text("Closed").font(.text(12, .bold)).foregroundColor(.secondary).padding(.horizontal, 8).padding(.vertical, 2.5).background(look.fill, in: Capsule()) }
                         Spacer(minLength: 4)
                         Text(Times.short(room.latest)).font(.text(13)).foregroundColor(room.unread > 0 ? look.accent : .secondary)
                     }
                     HStack(spacing: 8) {
                         Text(text).font(.text(15, room.unread > 0 ? .semibold : .regular)).foregroundColor(room.unread > 0 ? .primary : .secondary).lineLimit(1)
                         Spacer(minLength: 0)
+                        if room.status.isClosed { Text("Closed").font(.text(12, .bold)).foregroundColor(.secondary).padding(.horizontal, 8).padding(.vertical, 2.5).background(look.fill, in: Capsule()).fixedSize() }
                         if room.unread > 0 {
                             Text("\(room.unread)").font(.text(12.5, .bold)).foregroundColor(look.onBrand).padding(.horizontal, 6).frame(minWidth: 21, minHeight: 21).background(look.brand, in: Capsule())
                         }
