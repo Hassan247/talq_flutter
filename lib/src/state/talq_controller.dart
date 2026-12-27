@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:graphql_flutter/graphql_flutter.dart' show QueryResult;
 import 'package:path/path.dart' as path;
 
+import '../native/native_chat.dart';
 import '../core/auth_manager.dart';
 import '../core/device_info_collector.dart';
 import '../core/talq_cache.dart';
@@ -173,15 +174,49 @@ class TalqController extends ChangeNotifier {
   TalqTheme _theme = const TalqTheme();
   TalqWidgetConfig _widgetConfig = TalqWidgetConfig.defaults;
 
-  TalqController(TalqClient client)
-    : _client = client,
-      _useCases = TalqUseCases.fromClient(client) {
+  /// With [useNativeChat] the phone's own chat does the work where there is one
+  /// (now: iPhone). This controller then only signs the customer in, opens the
+  /// chat and counts unread messages; its lists stay empty.
+  TalqController(
+    TalqClient client, {
+    bool useNativeChat = false,
+    bool showNativeBanners = true,
+  }) : _client = client,
+       _useCases = TalqUseCases.fromClient(client) {
     _loadCachedTheme();
+    if (useNativeChat && NativeChat.isAvailable) {
+      _hydrated = Future<void>.value();
+      _native =
+          NativeChat(
+              apiKey: client.apiKey,
+              httpUrl: client.httpUrl,
+              showsBanners: showNativeBanners,
+            )
+            ..unread.addListener(notifyListeners)
+            ..onBrandColor = ((hex) {
+              _applyBrandColor(hex);
+              notifyListeners();
+            })
+            ..onError = ((message) =>
+                _setError(message, fallbackMessage: message));
+      return;
+    }
     _hydrated = _hydrateFromCache();
     _connectionSubscription = client.connectionChanges.listen(
       _onConnectionChange,
     );
   }
+
+  NativeChat? _native;
+
+  /// Whether the phone's own chat is shown instead of the Dart pages.
+  bool get usesNativeChat => _native != null;
+
+  /// Done once the chat covers the app. False when it could not be shown.
+  Future<bool> openNativeChat({String? roomId, Brightness? brightness}) async =>
+      await _native?.open(roomId: roomId, brightness: brightness) ?? false;
+
+  Future<void> closeNativeChat() async => _native?.close();
 
   /// Pick a contrasting text color (white on dark, near-black on light) for
   /// the user bubble so visitor messages stay readable regardless of brand
@@ -419,6 +454,7 @@ class TalqController extends ChangeNotifier {
 
   /// Total unread message count across all rooms (for badge display)
   int get totalUnreadCount =>
+      _native?.unread.value ??
       _rooms.fold(0, (sum, room) => sum + room.visitorUnreadCount);
 
   void _showInAppNotification(TalqMessage message) {
@@ -473,6 +509,7 @@ class TalqController extends ChangeNotifier {
   void setLifecycleState(AppLifecycleState state) {
     if (state == _lifecycleState) return;
     _lifecycleState = state;
+    if (usesNativeChat) return;
     if (state == AppLifecycleState.paused) _wentToBackground = true;
     if (state != AppLifecycleState.resumed) return;
 
@@ -531,6 +568,7 @@ class TalqController extends ChangeNotifier {
   /// Call this when the chat view becomes visible (mounted/resumed)
   void setChatVisible(bool visible) {
     _isChatVisible = visible;
+    if (usesNativeChat) return;
     if (visible &&
         _roomId != null &&
         _lifecycleState == AppLifecycleState.resumed) {
@@ -554,6 +592,20 @@ class TalqController extends ChangeNotifier {
     Map<String, dynamic>? metadata,
     String? pushToken,
   }) async {
+    final native = _native;
+    if (native != null) {
+      await native.identify(
+        firstName: firstName,
+        lastName: lastName,
+        email: email,
+        metadata: metadata,
+        pushToken: pushToken,
+      );
+      if (_isInitialized || _disposed) return;
+      _isInitialized = true;
+      notifyListeners();
+      return;
+    }
     final asked = _SignInRequest(
       firstName: firstName,
       lastName: lastName,
@@ -740,7 +792,7 @@ class TalqController extends ChangeNotifier {
     _workspace = TalqWorkspace.fromJson(
       workspaceJson,
     ).copyWith(agentAvatars: avatars);
-    _applyBrandColor();
+    _applyBrandColor(_workspace?.primaryColor ?? '');
     unawaited(TalqCache.saveWorkspace(workspaceJson, agentAvatars: avatars));
 
     final faqs = _maps(data['faqs']);
@@ -785,8 +837,7 @@ class TalqController extends ChangeNotifier {
     _isRatingSubmitted = room.rating != null;
   }
 
-  void _applyBrandColor() {
-    final hex = _workspace?.primaryColor ?? '';
+  void _applyBrandColor(String hex) {
     if (hex.isEmpty) return;
     try {
       final c = TalqTheme.fromHex(hex);
@@ -916,6 +967,8 @@ class TalqController extends ChangeNotifier {
     bool resetVisibleWindow = false,
     bool quiet = false,
   }) async {
+    final native = _native;
+    if (native != null) return native.refresh();
     if (!_isFetchingMoreRooms) _roomsExhausted = false;
     final epoch = _epoch;
     final result = await _withSession(_useCases.fetchRooms);
@@ -941,6 +994,7 @@ class TalqController extends ChangeNotifier {
   /// hasn't shipped the `widgetConfig` resolver yet, this fails silently
   /// and the SDK keeps using [TalqWidgetConfig.defaults].
   Future<void> fetchWidgetConfig() async {
+    if (usesNativeChat) return;
     try {
       final result = await _useCases.fetchWidgetConfig();
       if (result.hasException) return;
@@ -960,6 +1014,13 @@ class TalqController extends ChangeNotifier {
 
   /// Completely resets the current session and visitor identity
   Future<void> resetSession() async {
+    final native = _native;
+    if (native != null) {
+      _isInitialized = false;
+      _errorMessage = null;
+      notifyListeners();
+      return native.reset();
+    }
     _epoch++;
     _retryTimer?.cancel();
     _retries = 0;
@@ -1027,6 +1088,7 @@ class TalqController extends ChangeNotifier {
     bool isLoadMore = false,
     bool quiet = false,
   }) async {
+    if (usesNativeChat) return;
     final targetRoomId = roomId ?? _roomId;
     if (targetRoomId == null) return;
 
@@ -1473,6 +1535,7 @@ class TalqController extends ChangeNotifier {
 
   /// Updates the visitor's current viewing page
   Future<void> updatePage(String page) async {
+    if (usesNativeChat) return;
     if (_roomId == null) return;
 
     final result = await _useCases.updateVisitorPage(
@@ -1491,6 +1554,7 @@ class TalqController extends ChangeNotifier {
   }
 
   Future<void> markAsRead() async {
+    if (usesNativeChat) return;
     if (_roomId == null) return;
     if (!_isChatVisible || _lifecycleState != AppLifecycleState.resumed) return;
 
@@ -1877,7 +1941,7 @@ class TalqController extends ChangeNotifier {
               final avatars = _workspace?.agentAvatars ?? [];
               _workspace = newWorkspace.copyWith(agentAvatars: avatars);
 
-              _applyBrandColor();
+              _applyBrandColor(_workspace?.primaryColor ?? '');
               notifyListeners();
             }
           },
@@ -2015,6 +2079,7 @@ class TalqController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _native?.dispose();
     _stopLive();
     unawaited(_connectionSubscription?.cancel());
     _client.closeLiveConnection();
@@ -2086,6 +2151,7 @@ class TalqController extends ChangeNotifier {
   }
 
   Future<void> fetchFaqs({bool reload = false, String? query}) async {
+    if (usesNativeChat) return;
     if (_isFaqLoading) return;
 
     if (reload || (query != null && query != _faqSearchQuery)) {

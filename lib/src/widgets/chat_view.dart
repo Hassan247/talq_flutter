@@ -13,6 +13,7 @@ import 'package:provider/provider.dart';
 
 import '../core/utils/pdf_thumbnail_helper.dart';
 import '../models/models.dart' as models;
+import '../native/native_chat_page.dart';
 import '../state/talq_controller.dart';
 import '../theme/talq_theme.dart';
 import 'media_preview_page.dart';
@@ -26,7 +27,7 @@ import 'shimmer_skeleton.dart';
 import 'start_conversation_card.dart';
 import 'talq_audio_player.dart';
 
-class TalqView extends StatefulWidget {
+class TalqView extends StatelessWidget {
   final String title;
   final TalqTheme? theme;
   final bool isNewConversation;
@@ -39,10 +40,32 @@ class TalqView extends StatefulWidget {
   });
 
   @override
-  State<TalqView> createState() => _TalqViewState();
+  Widget build(BuildContext context) =>
+      context.read<TalqController>().usesNativeChat
+      ? const NativeChatPage()
+      : _ChatPage(
+          title: title,
+          theme: theme,
+          isNewConversation: isNewConversation,
+        );
 }
 
-class _TalqViewState extends State<TalqView> with WidgetsBindingObserver {
+class _ChatPage extends StatefulWidget {
+  final String title;
+  final TalqTheme? theme;
+  final bool isNewConversation;
+
+  const _ChatPage({
+    required this.title,
+    required this.theme,
+    required this.isNewConversation,
+  });
+
+  @override
+  State<_ChatPage> createState() => _ChatPageState();
+}
+
+class _ChatPageState extends State<_ChatPage> with WidgetsBindingObserver {
   final TextEditingController _messageController = TextEditingController();
   final FocusNode _messageFocus = FocusNode();
   final ScrollController _scrollController = ScrollController();

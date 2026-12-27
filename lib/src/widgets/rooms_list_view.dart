@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
+import '../native/native_chat_page.dart';
 import '../state/talq_controller.dart';
 import '../theme/talq_theme.dart';
 import 'faq_list_section.dart';
@@ -15,16 +16,28 @@ import 'shared_widgets.dart';
 import 'shimmer_skeleton.dart';
 import 'start_conversation_card.dart';
 
-class RoomsListView extends StatefulWidget {
+/// The chat's home page. Where the phone's own chat is used, showing this opens
+/// it instead.
+class RoomsListView extends StatelessWidget {
   final TalqTheme theme;
 
   const RoomsListView({super.key, this.theme = const TalqTheme()});
 
   @override
-  State<RoomsListView> createState() => _RoomsListViewState();
+  Widget build(BuildContext context) =>
+      context.read<TalqController>().usesNativeChat
+      ? const NativeChatPage()
+      : const _RoomsPage();
 }
 
-class _RoomsListViewState extends State<RoomsListView> {
+class _RoomsPage extends StatefulWidget {
+  const _RoomsPage();
+
+  @override
+  State<_RoomsPage> createState() => _RoomsPageState();
+}
+
+class _RoomsPageState extends State<_RoomsPage> {
   @override
   void initState() {
     super.initState();

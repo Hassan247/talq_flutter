@@ -4,6 +4,7 @@ export 'src/bloc/talq_state.dart';
 export 'src/core/talq_client.dart';
 export 'src/models/models.dart';
 export 'src/state/talq_controller.dart';
+export 'src/talq_chat.dart';
 export 'src/theme/talq_theme.dart';
 export 'src/widgets/chat_view.dart';
 export 'src/widgets/in_app_notification.dart';

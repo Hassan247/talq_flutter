@@ -3,6 +3,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import '../state/talq_controller.dart';
+import '../talq_chat.dart';
 import '../theme/talq_theme.dart';
 import 'rooms_list_view.dart';
 import 'shared_widgets.dart';
@@ -77,6 +78,10 @@ class _TalqFABState extends State<TalqFAB> with SingleTickerProviderStateMixin {
           onTapUp: (_) => _animController.reverse(),
           onTapCancel: () => _animController.reverse(),
           onTap: () {
+            if (context.read<TalqController>().usesNativeChat) {
+              TalqChat.open(context);
+              return;
+            }
             Navigator.of(context).push(
               TalqPageRoute(
                 builder: (context) => RoomsListView(theme: activeTheme),

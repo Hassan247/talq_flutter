@@ -19,6 +19,10 @@ class TalqSdkScope extends StatefulWidget {
   /// Defaults to true. Set to false if the host app handles notifications.
   final bool showInAppNotifications;
 
+  /// Whether to use the chat written for the phone itself, where there is one
+  /// (now: iPhone, from iOS 15). Set to false to keep the Dart pages there too.
+  final bool useNativeChat;
+
   const TalqSdkScope({
     super.key,
     required this.client,
@@ -26,6 +30,7 @@ class TalqSdkScope extends StatefulWidget {
     this.provideBloc = true,
     this.controller,
     this.showInAppNotifications = true,
+    this.useNativeChat = true,
   });
 
   @override
@@ -43,7 +48,13 @@ class _TalqSdkScopeState extends State<TalqSdkScope>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _ownsController = widget.controller == null;
-    _controller = widget.controller ?? TalqController(widget.client);
+    _controller =
+        widget.controller ??
+        TalqController(
+          widget.client,
+          useNativeChat: widget.useNativeChat,
+          showNativeBanners: widget.showInAppNotifications,
+        );
     if (widget.provideBloc) {
       _bloc = TalqBloc(controller: _controller);
     }
@@ -70,7 +81,7 @@ class _TalqSdkScopeState extends State<TalqSdkScope>
   Widget build(BuildContext context) {
     Widget innerChild = widget.child;
 
-    if (widget.showInAppNotifications) {
+    if (widget.showInAppNotifications && !_controller.usesNativeChat) {
       innerChild = TalqInAppNotification(child: innerChild);
     }
 

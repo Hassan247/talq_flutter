@@ -1,3 +1,18 @@
+## 2.0.0
+
+- iPhone: the chat is now a native one, written in Swift. It opens over your
+  app, in the workspace's own colour, and has photos, files, voice notes,
+  replies, reactions, ratings and help articles. Needs iOS 15.
+- `TalqSdkScope`, `TalqInitializeRequested`, `RoomsListView` and `TalqFAB` keep
+  working as they are. New: `TalqChat.open(context)`, which also takes a
+  `roomId`, `TalqChat.close(context)` and `TalqChat.roomIdFrom(pushData)`.
+- On iPhone, `TalqController` no longer holds messages, rooms or articles; the
+  native chat does. Apps that build their own chat pages from it can keep the
+  Dart one with `TalqSdkScope(useNativeChat: false)`.
+- Android keeps the Dart chat for now.
+- Messages sent without a connection wait and send themselves; signing in,
+  reconnecting and switching customers are more reliable on both.
+
 ## 1.2.1
 
 - Chat images that fail to load now retry by themselves after 1s, 3s and 8s,
