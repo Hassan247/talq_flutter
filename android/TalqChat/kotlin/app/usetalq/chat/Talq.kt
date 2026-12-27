@@ -232,13 +232,14 @@ object Talq {
         }
     }
 
+    /** What agents see about the phone. The server refuses a field that is not in its DeviceInfoInput. */
     private fun about(app: Context): Map<String, Any> {
         val info = runCatching { app.packageManager.getPackageInfo(app.packageName, 0) }.getOrNull()
         @Suppress("DEPRECATION")
         val build = info?.run { if (Build.VERSION.SDK_INT >= 28) longVersionCode else versionCode.toLong() }
         return mapOf(
             "deviceModel" to "${Build.MANUFACTURER.replaceFirstChar { it.titlecase(Locale.ROOT) }} ${Build.MODEL}", "osVersion" to Build.VERSION.RELEASE,
-            "appVersion" to "${info?.versionName.orEmpty()} ($build)", "locale" to Locale.getDefault().toLanguageTag(),
+            "appVersion" to "${info?.versionName.orEmpty()} ($build)", "os" to "Android",
         )
     }
 }

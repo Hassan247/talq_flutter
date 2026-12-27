@@ -238,12 +238,41 @@ class FakeTalqServer {
         'data': null,
       });
     }
+    final unknown = _unknownField(field, variables['input']);
+    if (unknown != null) {
+      return _json(request, {
+        'errors': [
+          {'message': 'input: variable.input.$unknown unknown field'},
+        ],
+        'data': null,
+      });
+    }
     return _json(request, {
       'data': {
         '__typename': 'Query',
         field: _full(_answer(field, variables), field),
       },
     });
+  }
+
+  /// The real server refuses a whole request over one field it does not know.
+  static String? _unknownField(String field, dynamic input) {
+    if (field != 'initVisitor' || input is! Map) return null;
+    const known = {
+      'deviceId', 'identityToken', 'firstName', 'lastName', 'email', //
+      'metadata', 'pushToken', 'platform', 'deviceInfo',
+    };
+    const knownDevice = {
+      'deviceModel', 'osVersion', 'appVersion', 'browser', //
+      'browserVersion', 'browserLanguage', 'os',
+    };
+    for (final key in input.keys) {
+      if (!known.contains(key)) return '$key';
+    }
+    for (final key in (input['deviceInfo'] as Map? ?? const {}).keys) {
+      if (!knownDevice.contains(key)) return 'deviceInfo.$key';
+    }
+    return null;
   }
 
   Future<bool> _allow(String field, HttpRequest request) async {
