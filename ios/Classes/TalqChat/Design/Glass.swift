@@ -15,6 +15,16 @@ extension View {
         #endif
     }
 
+    /// Glass for what stands in the bar, where the newer systems bring their own.
+    @ViewBuilder
+    func olderGlass(isShown: Bool) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { self } else { background { if isShown { Color.clear.frosted(in: Capsule()).transition(.opacity) } } }
+        #else
+        background { if isShown { Color.clear.frosted(in: Capsule()).transition(.opacity) } }
+        #endif
+    }
+
     private func frosted<S: Shape>(in shape: S) -> some View {
         background(.regularMaterial, in: shape)
             .overlay { shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5) }

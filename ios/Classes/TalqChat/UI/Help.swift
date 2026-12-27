@@ -14,7 +14,7 @@ struct HelpScreen: View {
     @State private var tries = 0
 
     var body: some View {
-        Page(title: store.workspace?.faqTitle ?? "Help", guide: guide) {
+        Page {
             VStack(spacing: 16) {
                 HStack(spacing: 10) {
                     IconView(.search, 20).foregroundColor(.secondary)
@@ -83,7 +83,7 @@ struct ArticleScreen: View {
     @State private var vote: Bool?
 
     var body: some View {
-        Page(title: store.workspace?.faqTitle ?? "Help", guide: guide) {
+        Page {
             VStack(alignment: .leading, spacing: 18) {
                 Text(faq.question).font(.title(27)).fixedSize(horizontal: false, vertical: true)
                 Prose(markdown: faq.answer)

@@ -39,6 +39,29 @@ struct Icon: Equatable {
     static let unlink = Icon(line: "M10.3 6.3l1.5-1.5a4.4 4.4 0 0 1 6.2 0l1.2 1.2a4.4 4.4 0 0 1 0 6.2l-1.5 1.5 M13.7 17.7l-1.5 1.5a4.4 4.4 0 0 1-6.2 0L4.8 18a4.4 4.4 0 0 1 0-6.2l1.5-1.5 M4.7 4.7l1.8 1.8 M17.5 17.5l1.8 1.8")
 }
 
+extension Icon {
+    /// For the phone's own buttons, which give it their colour.
+    func picture(_ size: CGFloat, circle: CGFloat = 0) -> UIImage {
+        let side = max(size, circle)
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { context in
+            let pen = context.cgContext
+            pen.setFillColor(UIColor.black.withAlphaComponent(0.14).cgColor)
+            pen.fillEllipse(in: CGRect(x: 0, y: 0, width: circle, height: circle))
+            pen.setFillColor(UIColor.black.cgColor)
+            pen.translateBy(x: (side - size) / 2, y: (side - size) / 2)
+            pen.scaleBy(x: size / 24, y: size / 24)
+            pen.setLineWidth(1.8)
+            pen.setLineCap(.round)
+            pen.setLineJoin(.round)
+            pen.addPath(IconPath.of(line))
+            pen.strokePath()
+            pen.addPath(IconPath.of(fill))
+            pen.fillPath(using: .evenOdd)
+        }
+        .withRenderingMode(.alwaysTemplate)
+    }
+}
+
 /// An icon in the colour around it.
 struct IconView: View {
     let icon: Icon

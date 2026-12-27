@@ -28,48 +28,24 @@ struct HomeScreen: View {
                 } else {
                     HomeGhost(top: space.safeAreaInsets.top)
                 }
-                EdgeBlur().frame(height: space.safeAreaInsets.top + 72).opacity(isOnHero ? 0 : 1)
-                bar.padding(.horizontal, 16).padding(.top, space.safeAreaInsets.top + 4)
+                EdgeBlur().frame(height: space.safeAreaInsets.top + 24).opacity(isOnHero ? 0 : 1)
             }
             .ignoresSafeArea()
             .animation(.easeOut(duration: 0.2), value: isOnHero)
         }
-        .onAppear { guide.colorStatusBar(statusBar) }
-        .onChange(of: statusBar) { guide.colorStatusBar($0) }
+        .onAppear(perform: dressBar)
+        .onChange(of: statusBar) { _ in dressBar() }
+        .onChange(of: isOnHero) { _ in dressBar() }
+        .onChange(of: look) { _ in dressBar() }
+    }
+
+    private func dressBar() {
+        guide.colorStatusBar(statusBar)
+        guide.setBar(onHero: isOnHero, ink: look.onHero)
     }
 
     private var statusBar: UIStatusBarStyle {
         !isOnHero ? .default : look.heroHasWhiteInk(scheme) ? .lightContent : .darkContent
-    }
-
-    private var bar: some View {
-        HStack {
-            if let workspace = store.workspace {
-                HStack(spacing: 10) {
-                    CompanyMark(workspace: workspace, size: 36)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(workspace.name).font(.fixed(17, .bold)).lineLimit(1)
-                        if store.isOffline { Text("Waiting for network…").font(.fixed(13)).opacity(0.75).transition(.opacity) }
-                    }
-                }
-                .foregroundColor(isOnHero ? look.onHero : .primary)
-                .padding(.leading, 4)
-                .padding(.trailing, 16)
-                .frame(height: 44)
-                .background { if !isOnHero { Color.clear.glass(in: Capsule()).transition(.opacity) } }
-                .animation(.soft, value: store.isOffline)
-            }
-            Spacer()
-            if isOnHero {
-                Button { guide.close() } label: {
-                    IconView(.close, 22).foregroundColor(look.onHero).frame(width: 44, height: 44).background(look.onHero.opacity(0.14), in: Circle()).contentShape(Circle())
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Close")
-            } else {
-                RoundButton(name: "Close", icon: .close) { guide.close() }
-            }
-        }
     }
 
     private func problem(_ error: TalqError) -> some View {
@@ -118,12 +94,12 @@ struct HomeScreen: View {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
                     Color.black.frame(height: space.size.height + 200)
                 }
-                .offset(y: safe.top + 50 - space.frame(in: .named("home")).minY)
+                .offset(y: safe.top + 2 - space.frame(in: .named("home")).minY)
             }
         }
         .frame(maxWidth: 632, alignment: .leading)
         .padding(.horizontal, 20)
-        .padding(.top, safe.top + 84)
+        .padding(.top, safe.top + 32)
         .padding(.bottom, 76)
         .frame(maxWidth: .infinity)
         .background { HeroColor() }
@@ -133,8 +109,7 @@ struct HomeScreen: View {
             }
         }
         .onPreferenceChange(HeroEnd.self) { end in
-            // the bar ends 48 points below the clock
-            let isPast = end - Self.cardLift < safe.top + 60
+            let isPast = end - Self.cardLift < safe.top + 12
             if isPast != isPastHero { isPastHero = isPast }
         }
     }
@@ -405,7 +380,7 @@ private struct HomeGhost: View {
                 Ghost(width: 190, height: 32, corner: 10)
                 Ghost(width: 230, height: 15).padding(.top, 4)
             }
-            .padding(.top, top + 90)
+            .padding(.top, top + 38)
             .padding(.horizontal, 20)
             VStack(alignment: .leading, spacing: 28) {
                 row(circle: 50, isLast: true).padding(20).card(look)
@@ -428,10 +403,34 @@ private struct HomeGhost: View {
     }
 }
 
-/// A page with a title and a way back.
+/// The company's mark and name in the bar.
+struct HomeBrand: View {
+    @ObservedObject var store: ChatStore
+    @ObservedObject var bar: HomeBar
+
+    var body: some View {
+        if let workspace = store.workspace {
+            HStack(spacing: 10) {
+                CompanyMark(workspace: workspace, size: 34)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(workspace.name).font(.fixed(17, .bold)).lineLimit(1)
+                    if store.isOffline { Text("Waiting for network…").font(.fixed(13)).opacity(0.75).lineLimit(1).transition(.opacity) }
+                }
+            }
+            .foregroundColor(bar.isOnHero ? bar.ink : .primary)
+            .padding(.leading, 5)
+            .padding(.trailing, 14)
+            .frame(height: 44)
+            .olderGlass(isShown: !bar.isOnHero)
+            .animation(.soft, value: store.isOffline)
+            .animation(.easeOut(duration: 0.2), value: bar.isOnHero)
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// A page under the bar.
 struct Page<Content: View>: View {
-    let title: String
-    let guide: Guide
     @ViewBuilder let content: Content
     @Environment(\.look) private var look
 
@@ -444,18 +443,11 @@ struct Page<Content: View>: View {
                         .frame(maxWidth: 640)
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 16)
-                        .padding(.top, space.safeAreaInsets.top + 68)
+                        .padding(.top, space.safeAreaInsets.top + 16)
                         .padding(.bottom, space.safeAreaInsets.bottom + 20)
                 }
                 .plainEdges()
-                EdgeBlur().frame(height: space.safeAreaInsets.top + 72)
-                HStack {
-                    RoundButton(name: "Back", icon: .chevronLeft) { guide.back() }
-                    Spacer()
-                }
-                .overlay { Text(title).font(.fixed(17, .bold)).lineLimit(1).padding(.horizontal, 56).accessibilityAddTraits(.isHeader) }
-                .padding(.horizontal, 16)
-                .padding(.top, space.safeAreaInsets.top + 4)
+                EdgeBlur().frame(height: space.safeAreaInsets.top + 24)
             }
             .ignoresSafeArea()
         }
@@ -470,7 +462,7 @@ struct ChatsScreen: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        Page(title: "Your chats", guide: guide) {
+        Page {
             if store.rooms.isEmpty {
                 Notice(icon: .message, title: store.workspace?.emptyTitle ?? "No chats yet", text: store.workspace?.emptySubtitle ?? "", action: store.workspace?.startLabel) { guide.newChat() }
                     .padding(.top, 80)

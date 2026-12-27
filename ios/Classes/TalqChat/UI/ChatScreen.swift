@@ -50,7 +50,7 @@ struct ChatScreen: View {
 
     var body: some View {
         GeometryReader { space in
-            let top = space.safeAreaInsets.top + 60, bottom = barHeight + lift
+            let top = space.safeAreaInsets.top + 8, bottom = barHeight + lift
             ZStack(alignment: .top) {
                 look.page
                 ChatList(
@@ -61,7 +61,6 @@ struct ChatScreen: View {
                 EdgeBlur().frame(height: top + 14)
                 BarBack(draft: thread.draft, isClosed: isClosed).frame(height: bottom).frame(maxHeight: .infinity, alignment: .bottom)
                 bar.onSize { barHeight = $0.height }.padding(.bottom, lift).frame(maxHeight: .infinity, alignment: .bottom)
-                header.padding(.top, space.safeAreaInsets.top + 4)
                 toast.padding(.top, top)
                 if isOpeningFile { Spinner(size: 26).padding(20).glass(in: Circle()).frame(maxHeight: .infinity) }
                 if stage.row != nil { MessageStageView(stage: stage, thread: thread, myId: store.visitor?.id, canWrite: !isClosed, onReply: reply).accessibilityElement(children: .contain).accessibilityAddTraits(.isModal) }
@@ -93,6 +92,7 @@ struct ChatScreen: View {
             VoicePlayback.shared.stop()
         }
         .onChange(of: isClosed) { touches.canWrite = !$0 }
+        .onChange(of: stage.row == nil) { guide.coverBar(!$0) }
         .task(id: thread.notice) {
             guard thread.notice != nil else { return }
             Haptics.failed()
@@ -106,44 +106,6 @@ struct ChatScreen: View {
     }
 
     // MARK: Parts
-
-    private var status: String {
-        if store.isOffline { return "Waiting for network…" }
-        if thread.isAgentTyping { return "typing…" }
-        if isClosed { return "Closed" }
-        return store.workspace?.shortReplyLine ?? "Support"
-    }
-
-    private var header: some View {
-        HStack {
-            RoundButton(name: "Back", icon: .chevronLeft) { guide.back() }
-            Spacer()
-            Color.clear.frame(width: 44, height: 44)
-        }
-        .overlay {
-            HStack(spacing: 9) {
-                if let person = room?.assignee {
-                    Face(name: person.name, url: person.avatarUrl, size: 36)
-                } else if let workspace = store.workspace {
-                    CompanyMark(workspace: workspace, size: 36)
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(name).font(.fixed(16, .bold)).lineLimit(1)
-                    Text(status).font(.fixed(13)).foregroundColor(thread.isAgentTyping && !store.isOffline ? look.accent : .secondary).lineLimit(1)
-                        .id(status).transition(.opacity)
-                }
-            }
-            .animation(.soft, value: status)
-            .padding(.leading, 4)
-            .padding(.trailing, 16)
-            .frame(height: 44)
-            .glass(in: Capsule())
-            .frame(maxWidth: 236)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-        }
-        .padding(.horizontal, 16)
-    }
 
     private var bar: some View {
         ZStack(alignment: .bottom) {
@@ -381,5 +343,41 @@ private extension View {
     @ViewBuilder
     func clearEditor() -> some View {
         if #available(iOS 16, *) { scrollContentBackground(.hidden) } else { onAppear { UITextView.appearance().backgroundColor = .clear } }
+    }
+}
+
+/// Who the customer is talking to, in the bar.
+struct ChatTitle: View {
+    @ObservedObject var store: ChatStore
+    @ObservedObject var thread: ChatThread
+    @Environment(\.look) private var look
+
+    private var status: String {
+        if store.isOffline { return "Waiting for network…" }
+        if thread.isAgentTyping { return "typing…" }
+        if thread.room?.status.isClosed ?? false { return "Closed" }
+        return store.workspace?.shortReplyLine ?? "Support"
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            if let person = thread.room?.assignee {
+                Face(name: person.name, url: person.avatarUrl, size: 36)
+            } else if let workspace = store.workspace {
+                CompanyMark(workspace: workspace, size: 36)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(thread.room?.assignee?.name ?? store.workspace?.name ?? "Support").font(.fixed(16, .bold)).lineLimit(1)
+                Text(status).font(.fixed(13)).foregroundColor(thread.isAgentTyping && !store.isOffline ? look.accent : .secondary).lineLimit(1)
+                    .id(status).transition(.opacity)
+            }
+        }
+        .animation(.soft, value: status)
+        .padding(.leading, 4)
+        .padding(.trailing, 16)
+        .frame(height: 44)
+        .glass(in: Capsule())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }

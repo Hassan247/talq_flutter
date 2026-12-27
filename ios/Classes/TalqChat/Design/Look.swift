@@ -51,6 +51,8 @@ struct Look: Equatable {
     /// The brand as text and icons on the page.
     let accent: Color
     let soft: Color
+    /// The same, on a card and with nothing showing through: glass makes see-through colours solid.
+    let softCard: Color
     let page: Color
     let card: Color
     let incoming: Color
@@ -85,6 +87,7 @@ struct Look: Equatable {
         accent = Self.pair(brand.readable(on: .white, towards: .black, atLeast: 4.5), brand.readable(on: darkPage, towards: .white, atLeast: 6))
         soft = Self.pair(brand, onDark.mixed(.white, 0.25), 0.1, 0.2)
         page = Self.pair(lightPage, darkPage)
+        softCard = Self.pair(Tone.white.mixed(brand, 0.1), Tone(0x171A1C).mixed(brand, 0.05).mixed(onDark.mixed(.white, 0.25), 0.2))
         card = Self.pair(.white, Tone(0x171A1C).mixed(brand, 0.05))
         incoming = Self.pair(Tone(0xEAECEE).mixed(brand, 0.045), Tone(0x26292C).mixed(brand, 0.07))
         panel = Self.pair(Tone(0xF1F3F4).mixed(brand, 0.03), Tone(0x1F2224).mixed(brand, 0.05))
@@ -143,6 +146,12 @@ extension UIFont {
         let font = UIFont.systemFont(ofSize: size, weight: weight.uiWeight)
         let round = font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? font
         return UIFontMetrics.default.scaledFont(for: round)
+    }
+
+    /// A page's title in the phone's own bar, which has no room to grow.
+    static var bar: UIFont {
+        let font = UIFont.systemFont(ofSize: 17, weight: .bold)
+        return font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 17) } ?? font
     }
 }
 

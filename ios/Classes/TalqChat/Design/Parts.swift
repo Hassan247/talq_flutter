@@ -50,7 +50,7 @@ struct Face: View {
     }
 
     private var letters: some View {
-        look.card.overlay(look.soft).overlay {
+        look.softCard.overlay {
             Text(initials.isEmpty ? "?" : initials).font(.fixed(size * 0.38, .bold)).foregroundColor(look.accent)
         }
     }
