@@ -236,6 +236,12 @@ class TalqGraphqlDocuments {
     }
   ''';
 
+  static const String trackScreensMutation = r'''
+    mutation TrackScreens($screens: [VisitorScreenInput!]!, $hasLeft: Boolean) {
+      trackVisitorScreens(screens: $screens, hasLeft: $hasLeft)
+    }
+  ''';
+
   static const String markMessagesAsReadMutation = r'''
     mutation MarkMessagesAsRead($roomId: ID!) {
       markMessagesAsRead(roomId: $roomId)

@@ -92,6 +92,7 @@ class NativeChat {
       }) ??
       false;
 
+  Future<void> screen(String name) => _tell('screen', {'name': name});
   Future<void> close() => _tell('close');
   Future<void> refresh() => _tell('refresh');
   Future<void> reset() => _tell('reset');

@@ -100,6 +100,16 @@ class TalqRepository {
     );
   }
 
+  Future<QueryResult> trackScreens(
+    List<Map<String, dynamic>> screens,
+    bool hasLeft,
+  ) {
+    return _remote.mutate(
+      TalqGraphqlDocuments.trackScreensMutation,
+      variables: {'screens': screens, 'hasLeft': hasLeft},
+    );
+  }
+
   Future<QueryResult> markMessagesAsRead(String roomId) {
     return _remote.mutate(
       TalqGraphqlDocuments.markMessagesAsReadMutation,

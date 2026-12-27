@@ -1,4 +1,5 @@
 import Combine
+import SwiftUI
 import UIKit
 
 /// Talq support chat.
@@ -89,6 +90,11 @@ public final class Talq {
         store?.identify(Identity(email: email, firstName: firstName, lastName: lastName, metadata: metadata, pushToken: pushToken))
     }
 
+    /// The customer opened this screen of your app, as "Send money". The agent
+    /// helping them sees where they are, and where they were. Send only the
+    /// screen's name: never amounts, or what the customer typed.
+    public func screen(_ name: String) { store?.trail.show(name) }
+
     /// Gets a new signed identity, as after signing in to your app.
     public func refreshIdentity() async -> Bool { await store?.renew() ?? false }
 
@@ -147,6 +153,11 @@ public final class Talq {
         ImageStore.shared.clear()
         DocumentStore.shared.clear()
     }
+}
+
+public extension View {
+    /// Tells the agent helping the customer that they are on this screen.
+    func talqScreen(_ name: String) -> some View { onAppear { Talq.shared.screen(name) } }
 }
 
 private extension UIApplication {

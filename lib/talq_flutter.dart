@@ -10,4 +10,5 @@ export 'src/widgets/chat_view.dart';
 export 'src/widgets/in_app_notification.dart';
 export 'src/widgets/rooms_list_view.dart';
 export 'src/widgets/talq_fab.dart';
+export 'src/widgets/talq_screen_observer.dart';
 export 'src/widgets/talq_sdk_scope.dart';

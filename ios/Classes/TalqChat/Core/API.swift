@@ -41,6 +41,7 @@ enum Ask {
     """
     static let react = "mutation AddReaction($messageId: ID!, $emoji: String!) { addReaction(messageId: $messageId, emoji: $emoji) { id reactions } }"
     static let unreact = "mutation RemoveReaction($messageId: ID!, $emoji: String!) { removeReaction(messageId: $messageId, emoji: $emoji) { id reactions } }"
+    static let screens = "mutation TrackScreens($screens: [VisitorScreenInput!]!, $hasLeft: Boolean) { trackVisitorScreens(screens: $screens, hasLeft: $hasLeft) }"
     static let faqs = """
     query VisitorFaqs($query: String, $first: Int, $after: String) { visitorFaqs(query: $query, first: $first, after: $after) {
     edges { node { \(faq) } } pageInfo { hasNextPage endCursor } } }

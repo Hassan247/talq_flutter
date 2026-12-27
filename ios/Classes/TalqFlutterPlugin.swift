@@ -42,6 +42,9 @@ public final class TalqFlutterPlugin: NSObject, FlutterPlugin {
                 default: talq.appearance = .unspecified
                 }
                 talq.open(roomId: text("roomId")) { result($0) }
+            case "screen":
+                if let name = text("name") { talq.screen(name) }
+                result(nil)
             case "close":
                 talq.close()
                 result(nil)

@@ -9,6 +9,9 @@
 - On iPhone, `TalqController` no longer holds messages, rooms or articles; the
   native chat does. Apps that build their own chat pages from it can keep the
   Dart one with `TalqSdkScope(useNativeChat: false)`.
+- New: agents can see which screen of your app a customer is on, and the ones
+  they opened before. Add a `TalqScreenObserver`, or call
+  `TalqChat.screen(context, 'Send money')`. Only names are sent.
 - Android keeps the Dart chat for now.
 - Messages sent without a connection wait and send themselves; signing in,
   reconnecting and switching customers are more reliable on both.

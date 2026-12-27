@@ -145,4 +145,49 @@ void main() {
       TargetPlatform.iOS,
     }),
   );
+
+  testWidgets('tells which page of the app is open', (tester) async {
+    await tester.pumpWidget(
+      TalqSdkScope(
+        client: TalqClient(
+          apiKey: 'lc_test',
+          httpUrl: 'http://localhost:4599/graphql',
+        ),
+        child: MaterialApp(
+          navigatorObservers: [
+            TalqScreenObserver(
+              rename: (name) =>
+                  name == '/pin' ? null : TalqScreenObserver.titleOf(name),
+            ),
+          ],
+          routes: {
+            '/': (_) => const Text('Home'),
+            '/cards/fundCard': (_) => const Text('Fund'),
+            '/pin': (_) => const Text('Pin'),
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.pushNamed('/cards/fundCard');
+    await tester.pumpAndSettle();
+    navigator.pushNamed('/pin');
+    await tester.pumpAndSettle();
+    showDialog<void>(
+      context: tester.element(find.text('Pin')),
+      routeSettings: const RouteSettings(name: 'Dialog'),
+      builder: (_) => const Text('Sure?'),
+    );
+    await tester.pumpAndSettle();
+    navigator.popUntil((route) => route.isFirst);
+    await tester.pumpAndSettle();
+    expect(
+      [
+        for (final call in calls)
+          if (call.method == 'screen') (call.arguments as Map)['name'],
+      ],
+      ['Home', 'Cards fund card', 'Cards fund card', 'Home'],
+    );
+  }, variant: iPhone);
 }

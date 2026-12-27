@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:talq_flutter/src/state/screen_trail.dart';
 import 'package:talq_flutter/talq_flutter.dart';
 
 import 'support/fake_talq_server.dart';
@@ -282,5 +283,44 @@ void main() {
       await controller.initialize(email: 'grace@example.com');
       expect(controller.visitor?.email, 'grace@example.com');
     });
+  });
+
+  group('screens', () {
+    List<String> names(Map<String, dynamic> call) => [
+      for (final screen in call['screens'] as List) screen['name'] as String,
+    ];
+
+    test(
+      'wait for a sign-in, go out together and say when they left',
+      () async {
+        controller.trail = ScreenTrail(
+          send: controller.trail.send,
+          canSend: controller.trail.canSend,
+          pause: const Duration(milliseconds: 50),
+        );
+        for (final name in ['Home', 'Home', 'Cards']) {
+          controller.showScreen(name);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        expect(server.screens, isEmpty);
+        await controller.initialize(email: 'ada@example.com');
+        await until(() => server.screens.length == 1);
+        expect(names(server.screens.last), ['Home', 'Cards']);
+        expect(server.screens.last['hasLeft'], isFalse);
+
+        controller.setLifecycleState(AppLifecycleState.paused);
+        await until(() => server.screens.length == 2);
+        expect(server.screens.last, {'screens': [], 'hasLeft': true});
+        controller.setLifecycleState(AppLifecycleState.resumed);
+        await until(() => server.screens.length == 3);
+        expect(names(server.screens.last), ['Cards']);
+
+        controller.showScreen('Savings');
+        await controller.resetSession();
+        await controller.initialize(email: 'grace@example.com');
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        expect(server.screens.length, 3);
+      },
+    );
   });
 }

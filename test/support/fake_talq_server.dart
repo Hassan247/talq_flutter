@@ -20,6 +20,7 @@ class FakeTalqServer {
   int signIns = 0;
   final List<Map<String, dynamic>> signInInputs = [];
   final List<Map<String, dynamic>> sent = [];
+  final List<Map<String, dynamic>> screens = [];
   int _ids = 100;
 
   Map<String, dynamic> workspace = {
@@ -260,6 +261,7 @@ class FakeTalqServer {
     'sendVisitorMessage',
     'visitorTyping',
     'updateVisitorPage',
+    'trackVisitorScreens',
     'markMessagesAsRead',
     'visitorMarkMessagesAsDelivered',
     'rateRoom',
@@ -289,6 +291,9 @@ class FakeTalqServer {
           'agentAvatars': <String>[],
           'faqs': faqs,
         };
+      case 'trackVisitorScreens':
+        screens.add(variables);
+        return true;
       case 'startNewConversation':
         return addRoom('room-${_ids++}');
       case 'visitorRooms':

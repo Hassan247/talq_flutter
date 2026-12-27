@@ -48,6 +48,9 @@ final class ChatStore: ObservableObject {
     var identityToken: (() async -> String?)?
     var onError: ((TalqError) -> Void)?
 
+    /// Where in the app the customer is.
+    let trail: ScreenTrail
+
     private let secrets: Secrets
     private let file: SnapshotStore
     private(set) var threads: [String: ChatThread] = [:]
@@ -76,14 +79,28 @@ final class ChatStore: ObservableObject {
 
     private static let tokenKey = "token", deviceKey = "device"
 
-    init(server: Server, secrets: Secrets, file: SnapshotStore) {
+    init(server: Server, secrets: Secrets, file: SnapshotStore, trail: ScreenTrail? = nil) {
         self.server = server
+        self.trail = trail ?? ScreenTrail()
         self.secrets = secrets
         self.file = file
         server.onConnection = { [weak self] in self?.connectionChanged($0) }
         server.onNetworkBack = { [weak self] in self?.wake() }
         server.onRefused = { [weak self] in Task { _ = await self?.renew() } }
         restore()
+        self.trail.canSend = { [weak self] in self?.isReady == true }
+        self.trail.send = { [weak self] in await self?.sendScreens($0, hasLeft: $1) ?? true }
+    }
+
+    private func sendScreens(_ screens: [JSON], hasLeft: Bool) async -> Bool {
+        let mine = era
+        do {
+            _ = try await ask(Ask.screens, ["screens": screens, "hasLeft": hasLeft])
+            return true
+        } catch {
+            // only a lost connection is worth another try
+            return mine != era || !TalqError(error).isPassing
+        }
     }
 
     var unread: Int { rooms.reduce(0) { $0 + $1.unread } }
@@ -133,6 +150,7 @@ final class ChatStore: ObservableObject {
             status = .ready
             openThread?.refresh()
             sendWaiting()
+            trail.ready()
         } catch {
             guard mine == era else { return }
             let problem = TalqError(error, otherwise: .unknown)
@@ -260,6 +278,7 @@ final class ChatStore: ObservableObject {
     /// The customer left. Nothing of theirs stays on this phone.
     func reset() {
         era += 1
+        trail.clear()
         starting?.cancel()
         starting = nil
         renewing = nil
@@ -306,6 +325,7 @@ final class ChatStore: ObservableObject {
     func setActive(_ active: Bool) {
         guard active != isActive else { return }
         isActive = active
+        trail.setActive(active)
         if active { wake() }
     }
 

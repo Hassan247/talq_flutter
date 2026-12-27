@@ -39,6 +39,14 @@ abstract final class TalqChat {
   static Future<void> close(BuildContext context) async =>
       context.read<TalqController>().closeNativeChat();
 
+  /// The customer opened this screen of your app, as "Send money". The agent
+  /// helping them sees where they are, and where they were. Send only the
+  /// screen's name: never amounts, or what the customer typed.
+  ///
+  /// `TalqScreenObserver` does this by itself for a plain navigator.
+  static void screen(BuildContext context, String name) =>
+      context.read<TalqController>().showScreen(name);
+
   /// The conversation a push message is about, or null when it is not from
   /// Talq.
   static String? roomIdFrom(Map<String, dynamic> data) {

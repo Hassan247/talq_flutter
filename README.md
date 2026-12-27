@@ -96,6 +96,25 @@ context.read<TalqController>().initialize(
 
 If you provide an email without a name, the name is derived automatically.
 
+### 5. Show agents where the customer is (optional)
+
+```dart
+MaterialApp(navigatorObservers: [TalqScreenObserver()])
+```
+
+Agents then see the screen a customer is on, and the ones they opened in the
+last 30 days. Only the names of your pages are sent, never what is on them. Pass
+`rename` to give a page a better name, or return null to leave it out.
+
+With go_router, listen to the router instead, so that tabs count too:
+
+```dart
+router.routerDelegate.addListener(() {
+  final name = router.routerDelegate.currentConfiguration.last.route.name;
+  if (name != null) TalqChat.screen(context, name);
+});
+```
+
 ## Customization
 
 ### Theme

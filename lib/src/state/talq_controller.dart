@@ -15,6 +15,7 @@ import '../core/talq_error_mapper.dart';
 import '../models/models.dart';
 import '../theme/talq_theme.dart';
 import '../workflows/talq_use_cases.dart';
+import 'screen_trail.dart';
 
 /// Who the host app says the customer is, kept so a sign-in can be repeated.
 class _SignInRequest {
@@ -208,6 +209,36 @@ class TalqController extends ChangeNotifier {
   }
 
   NativeChat? _native;
+
+  /// Where in the app the customer is.
+  @visibleForTesting
+  late ScreenTrail trail = ScreenTrail(
+    send: _sendScreens,
+    canSend: () => _sessionReady && !_disposed,
+  );
+
+  /// The customer opened this screen of the app. Only its name is sent.
+  void showScreen(String name) {
+    final native = _native;
+    if (native != null) {
+      unawaited(native.screen(name));
+    } else {
+      trail.show(name);
+    }
+  }
+
+  Future<bool> _sendScreens(
+    List<Map<String, dynamic>> screens,
+    bool hasLeft,
+  ) async {
+    final epoch = _epoch;
+    final result = await _withSession(
+      () => _useCases.trackScreens(screens, hasLeft),
+    );
+    // Only a lost connection is worth another try.
+    return epoch != _epoch ||
+        !TalqErrorMapper.isConnectionProblem(result.exception);
+  }
 
   /// Whether the phone's own chat is shown instead of the Dart pages.
   bool get usesNativeChat => _native != null;
@@ -510,7 +541,12 @@ class TalqController extends ChangeNotifier {
     if (state == _lifecycleState) return;
     _lifecycleState = state;
     if (usesNativeChat) return;
-    if (state == AppLifecycleState.paused) _wentToBackground = true;
+    if (state == AppLifecycleState.paused) {
+      _wentToBackground = true;
+      trail.setActive(false);
+    } else if (state == AppLifecycleState.resumed) {
+      trail.setActive(true);
+    }
     if (state != AppLifecycleState.resumed) return;
 
     if (_wentToBackground) {
@@ -810,6 +846,7 @@ class TalqController extends ChangeNotifier {
     _sentPushToken = request.pushToken ?? _sentPushToken;
     _retries = 0;
     _setOffline(false);
+    trail.ready();
     _clearError();
 
     // Get the latest conversation ready, unless one is already on screen.
@@ -1022,6 +1059,7 @@ class TalqController extends ChangeNotifier {
       return native.reset();
     }
     _epoch++;
+    trail.clear();
     _retryTimer?.cancel();
     _retries = 0;
     _signingIn = null;
@@ -2080,6 +2118,7 @@ class TalqController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _native?.dispose();
+    trail.clear();
     _stopLive();
     unawaited(_connectionSubscription?.cancel());
     _client.closeLiveConnection();

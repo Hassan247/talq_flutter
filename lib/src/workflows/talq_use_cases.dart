@@ -87,6 +87,11 @@ class TalqUseCases {
     return _repository.updateVisitorPage(roomId: roomId, page: page);
   }
 
+  Future<QueryResult> trackScreens(
+    List<Map<String, dynamic>> screens,
+    bool hasLeft,
+  ) => _repository.trackScreens(screens, hasLeft);
+
   Future<QueryResult> markMessagesAsRead(String roomId) {
     return _repository.markMessagesAsRead(roomId);
   }
