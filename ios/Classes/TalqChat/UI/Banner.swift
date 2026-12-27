@@ -5,7 +5,7 @@ import SwiftUI
 /// the banner still belongs to the app.
 @MainActor
 final class BannerWindow {
-    var isAllowed = true
+    var isAllowed = true { didSet { if !isAllowed { drop() } } }
     var style = UIUserInterfaceStyle.unspecified
     private let store: ChatStore
     private let onOpen: (Message) -> Void
@@ -60,6 +60,13 @@ final class BannerWindow {
         page.view.transform = CGAffineTransform(translationX: 0, y: -160)
         UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0) { page.view.transform = .identity }
         UIAccessibility.post(notification: .announcement, argument: "New message. \(message.preview)")
+    }
+
+    /// Takes the banner away at once: the app may be showing a lock or a sign-in page.
+    private func drop() {
+        store.arrived = nil
+        window?.isHidden = true
+        window = nil
     }
 
     private func hide() {

@@ -111,8 +111,7 @@ struct ChatScreen: View {
         if store.isOffline { return "Waiting for network…" }
         if thread.isAgentTyping { return "typing…" }
         if isClosed { return "Closed" }
-        guard let time = store.workspace?.replyTime else { return "Support" }
-        return "Replies in \(time.lowercased())"
+        return store.workspace?.shortReplyLine ?? "Support"
     }
 
     private var header: some View {
@@ -203,7 +202,7 @@ struct ChatScreen: View {
             VStack(spacing: 10) {
                 if workspace.showsAvatars, !workspace.agentAvatars.isEmpty { Faces(urls: workspace.agentAvatars, size: 46, back: look.page) } else { CompanyMark(workspace: workspace, size: 64) }
                 Text(workspace.welcome).font(.text(20, .bold)).padding(.top, 6)
-                if let time = workspace.replyTime { Text("\(workspace.replyTimeLabel): \(time)").font(.text(15.5)).foregroundColor(.secondary) }
+                if let line = workspace.replyLine { Text(line).font(.text(15.5)).foregroundColor(.secondary) }
             }
             .multilineTextAlignment(.center)
             .padding(.horizontal, 40)

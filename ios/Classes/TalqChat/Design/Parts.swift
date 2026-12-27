@@ -44,6 +44,8 @@ struct Face: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+        // a photo on white would have no edge on a white card
+        .overlay { if url != nil { Circle().strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) } }
         .accessibilityHidden(true)
     }
 

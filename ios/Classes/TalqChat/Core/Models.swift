@@ -162,4 +162,11 @@ struct Workspace: Codable, Equatable {
     var showsFaqs: Bool
     var showsAvatars: Bool
     var homeFaqCount: Int
+
+    /// Companies write either "a few minutes" or a whole "Replies in minutes".
+    var isWholeReplyTime: Bool { replyTime?.lowercased().contains("repl") == true }
+    /// How soon the team answers, in one short line.
+    var replyLine: String? { replyTime.map { isWholeReplyTime ? $0 : "\(replyTimeLabel): \($0)" } }
+    /// The same under a name, where there is no room for the label.
+    var shortReplyLine: String? { replyTime.map { isWholeReplyTime ? $0 : "Replies in \($0.lowercased())" } }
 }

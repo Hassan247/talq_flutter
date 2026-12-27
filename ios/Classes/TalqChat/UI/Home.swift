@@ -6,11 +6,13 @@ struct HomeScreen: View {
     let guide: Guide
     @Environment(\.look) private var look
     @Environment(\.colorScheme) private var scheme
-    /// The band of colour has gone under the top of the page.
+    /// The first card has come up to the bar, so what is in it needs glass behind it.
     @State private var isPastHero = false
     @State private var hasArrived = false
 
     private static let shownChats = 2
+    /// How far the first card lies over the colour.
+    private static let cardLift: CGFloat = 44
     private var isOnHero: Bool { store.workspace != nil && !isPastHero }
 
     var body: some View {
@@ -18,7 +20,7 @@ struct HomeScreen: View {
             ZStack(alignment: .top) {
                 look.page
                 if let workspace = store.workspace {
-                    page(workspace, space.safeAreaInsets)
+                    page(workspace, space.safeAreaInsets, height: space.size.height + space.safeAreaInsets.top + space.safeAreaInsets.bottom)
                 } else if store.status == .needsIdentity {
                     problem(TalqError(.identityRequired))
                 } else if let error = store.cannotShow {
@@ -77,7 +79,7 @@ struct HomeScreen: View {
         .frame(maxHeight: .infinity)
     }
 
-    private func page(_ workspace: Workspace, _ safe: EdgeInsets) -> some View {
+    private func page(_ workspace: Workspace, _ safe: EdgeInsets, height: CGFloat) -> some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 hero(workspace, safe)
@@ -85,14 +87,16 @@ struct HomeScreen: View {
                     start(workspace).arriving(hasArrived, 0)
                     if !store.rooms.isEmpty { chats.arriving(hasArrived, 1) }
                     if workspace.showsFaqs, !store.faqs.isEmpty { help(workspace).arriving(hasArrived, 2) }
-                    PoweredBy().frame(maxWidth: .infinity).padding(.top, 2)
                 }
                 .frame(maxWidth: 640)
                 .padding(.horizontal, 16)
                 // the first card lies half over the colour
-                .padding(.top, -44)
-                .padding(.bottom, safe.bottom + 14)
+                .padding(.top, -Self.cardLift)
+                // at the foot of the screen, however little there is above it
+                Spacer(minLength: 30)
+                PoweredBy().padding(.bottom, max(safe.bottom, 16) + 6)
             }
+            .frame(minHeight: height)
         }
         .coordinateSpace(name: "home")
         .plainEdges()
@@ -129,19 +133,19 @@ struct HomeScreen: View {
             }
         }
         .onPreferenceChange(HeroEnd.self) { end in
-            let isPast = end < safe.top + 58
+            // the bar ends 48 points below the clock
+            let isPast = end - Self.cardLift < safe.top + 60
             if isPast != isPastHero { isPastHero = isPast }
         }
     }
 
     private func start(_ workspace: Workspace) -> some View {
         Button { guide.newChat() } label: {
-            HStack(spacing: 14) {
-                if workspace.showsAvatars, !workspace.agentAvatars.isEmpty { Faces(urls: Array(workspace.agentAvatars.prefix(3)), size: 40) }
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(workspace.startLabel).font(.text(18, .bold)).foregroundColor(.primary)
                     if let time = workspace.replyTime {
-                        (Text("\(workspace.replyTimeLabel): ") + Text(time).font(.text(14.5, .bold)))
+                        (workspace.isWholeReplyTime ? Text(time) : Text("\(workspace.replyTimeLabel): ") + Text(time).font(.text(14.5, .bold)))
                             .font(.text(14.5)).foregroundColor(.secondary)
                     }
                 }
