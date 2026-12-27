@@ -30,6 +30,7 @@ class TalqUseCases {
     Map<String, dynamic>? metadata,
     String? pushToken,
     Map<String, dynamic>? deviceInfo,
+    String? identityToken,
   }) {
     return _repository.initVisitor(
       deviceId: deviceId,
@@ -40,6 +41,7 @@ class TalqUseCases {
       metadata: metadata,
       pushToken: pushToken,
       deviceInfo: deviceInfo,
+      identityToken: identityToken,
     );
   }
 

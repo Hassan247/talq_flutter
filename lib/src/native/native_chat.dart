@@ -13,6 +13,7 @@ class NativeChat {
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
   final ValueNotifier<int> unread = ValueNotifier<int>(0);
+  final Future<String?> Function()? identityToken;
   void Function(String message)? onError;
   void Function(String hex)? onBrandColor;
   VoidCallback? onClosed;
@@ -23,12 +24,14 @@ class NativeChat {
     required String apiKey,
     required String httpUrl,
     required bool showsBanners,
+    this.identityToken,
   }) {
     channel.setMethodCallHandler(_heard);
     _configured = _configure({
       'apiKey': apiKey,
       'server': serverOf(httpUrl),
       'banners': showsBanners,
+      'asksForIdentity': identityToken != null,
     });
   }
 
@@ -57,6 +60,8 @@ class NativeChat {
         unread.value = call.arguments as int? ?? 0;
       case 'brandColor':
         onBrandColor?.call(call.arguments as String? ?? '');
+      case 'identityToken':
+        return identityToken?.call();
       case 'closed':
         onClosed?.call();
       case 'error':

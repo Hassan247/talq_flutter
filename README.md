@@ -96,7 +96,33 @@ context.read<TalqController>().initialize(
 
 If you provide an email without a name, the name is derived automatically.
 
-### 5. Show agents where the customer is (optional)
+### 5. Signed-in customers (recommended)
+
+An email sent from the app is only a claim. For customers who are signed in to
+your app, let **your server** vouch for them:
+
+1. In the Talq dashboard, create the workspace's **visitor identity secret**.
+   Keep it on your server only, never in the app.
+2. Have your server return a short-lived JWT signed with it (HS256). Claims:
+   `sub` (your own id for the customer, which must never change) and `exp` (at
+   most 24 hours ahead) are required; `email`, `first_name`, `last_name` and
+   `metadata` are optional.
+3. Tell the SDK where to get it:
+
+```dart
+TalqSdkScope(
+  client: talqClient,
+  identityToken: () => myApi.fetchTalqIdentityToken(),
+  child: MyApp(),
+)
+```
+
+It is asked for each time the chat signs in, so always fetch a new one. Return
+null when there is no token, and the email is used as before. Throw when it
+could not be fetched, and the chat tries again by itself. Keep calling
+`initialize` with the email too: it tells the SDK when someone else signs in.
+
+### 6. Show agents where the customer is (optional)
 
 ```dart
 MaterialApp(navigatorObservers: [TalqScreenObserver()])

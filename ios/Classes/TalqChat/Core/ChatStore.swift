@@ -45,7 +45,7 @@ final class ChatStore: ObservableObject {
 
     let server: Server
     /// Asks the app for a signed identity, when it uses them.
-    var identityToken: (() async -> String?)?
+    var identityToken: (() async throws -> String?)?
     var onError: ((TalqError) -> Void)?
 
     /// Where in the app the customer is.
@@ -175,7 +175,13 @@ final class ChatStore: ObservableObject {
     private func signIn(isSecondTry: Bool = false) async throws {
         let mine = era
         let who = identity
-        let signed = await identityToken?()
+        let signed: String?
+        do {
+            signed = try await identityToken?().flatMap { $0.isEmpty ? nil : $0 }
+        } catch {
+            // going by the email instead would show a customer an empty chat list
+            throw TalqError(.network)
+        }
         guard mine == era else { return }
 
         if let name = who.owner, let owner, owner != name {

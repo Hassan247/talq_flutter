@@ -23,6 +23,7 @@ class TalqRepository {
     Map<String, dynamic>? metadata,
     String? pushToken,
     Map<String, dynamic>? deviceInfo,
+    String? identityToken,
   }) {
     return _remote.mutate(
       TalqGraphqlDocuments.initVisitorMutation,
@@ -30,10 +31,15 @@ class TalqRepository {
         'input': {
           'deviceId': deviceId,
           'platform': platform,
-          'firstName': firstName,
-          'lastName': lastName,
-          'email': email,
-          if (metadata != null && metadata.isNotEmpty) 'metadata': metadata,
+          // a signed token says who it is; what the app claims is not needed
+          if (identityToken != null)
+            'identityToken': identityToken
+          else ...{
+            'firstName': firstName,
+            'lastName': lastName,
+            'email': email,
+            if (metadata != null && metadata.isNotEmpty) 'metadata': metadata,
+          },
           if (pushToken != null && pushToken.isNotEmpty) 'pushToken': pushToken,
           if (deviceInfo != null && deviceInfo.isNotEmpty)
             'deviceInfo': deviceInfo,

@@ -51,9 +51,11 @@ public final class Talq {
 
     private init() {}
 
-    /// Call once, as the app starts. `identityToken` is asked for a token that
-    /// your own server signed, when your workspace asks for one.
-    public func configure(apiKey: String, server: URL = Talq.defaultServer, identityToken: (() async -> String?)? = nil) {
+    /// Call once, as the app starts. `identityToken` is asked for a token your
+    /// own server signed, each time the chat signs the customer in. Give nil when
+    /// there is none, to go by the email alone. Throw when it could not be
+    /// fetched, and the chat tries again by itself.
+    public func configure(apiKey: String, server: URL = Talq.defaultServer, identityToken: (() async throws -> String?)? = nil) {
         let setup = Setup(apiKey: apiKey, server: server)
         if self.setup == setup {
             store?.identityToken = identityToken
@@ -65,7 +67,7 @@ public final class Talq {
         use(ChatStore(server: TalqServer(apiKey: apiKey, address: server), secrets: Keychain(space: name), file: SnapshotFile(name: name)), identityToken)
     }
 
-    func use(_ store: ChatStore, _ identityToken: (() async -> String?)? = nil) {
+    func use(_ store: ChatStore, _ identityToken: (() async throws -> String?)? = nil) {
         self.store = store
         store.identityToken = identityToken
         store.onError = { [weak self] in self?.onError?($0) }

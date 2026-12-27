@@ -12,6 +12,8 @@
 - New: agents can see which screen of your app a customer is on, and the ones
   they opened before. Add a `TalqScreenObserver`, or call
   `TalqChat.screen(context, 'Send money')`. Only names are sent.
+- New: signed-in customers. `TalqSdkScope(identityToken: ...)` is asked for a
+  token your server signed, so a customer has the same chats on every device.
 - Android keeps the Dart chat for now.
 - Messages sent without a connection wait and send themselves; signing in,
   reconnecting and switching customers are more reliable on both.

@@ -323,4 +323,47 @@ void main() {
       },
     );
   });
+
+  group('a token the app signed', () {
+    test('is asked for at sign-in, and never skipped', () async {
+      controller.dispose();
+      var isDown = true;
+      var asked = 0;
+      controller = TalqController(
+        TalqClient(
+          apiKey: 'lc_test',
+          httpUrl: server.httpUrl,
+          wsUrl: server.wsUrl,
+        ),
+        identityToken: () async {
+          asked++;
+          if (isDown) throw Exception('the server is down');
+          return 'signed-$asked';
+        },
+      );
+      await controller.initialize(email: 'ada@example.com');
+      expect(asked, 1);
+      expect(server.signInInputs, isEmpty, reason: 'not signed in unproven');
+
+      isDown = false;
+      await until(() => server.signInInputs.isNotEmpty, reason: 'tries again');
+      expect(server.signInInputs.single['identityToken'], 'signed-2');
+      expect(server.signInInputs.single.containsKey('email'), isFalse);
+    });
+
+    test('may be missing, and then the email is used', () async {
+      controller.dispose();
+      controller = TalqController(
+        TalqClient(
+          apiKey: 'lc_test',
+          httpUrl: server.httpUrl,
+          wsUrl: server.wsUrl,
+        ),
+        identityToken: () async => null,
+      );
+      await controller.initialize(email: 'ada@example.com');
+      expect(server.signInInputs.single['email'], 'ada@example.com');
+      expect(server.signInInputs.single.containsKey('identityToken'), isFalse);
+    });
+  });
 }

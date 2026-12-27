@@ -67,6 +67,14 @@ class _SignInRequest {
   }
 }
 
+/// The app could not fetch its customer's identity token just now.
+class _NoIdentityYet implements Exception {
+  const _NoIdentityYet();
+
+  @override
+  String toString() => 'Connection failed';
+}
+
 /// The conversation a message belongs to, fixed when it is written. A new
 /// conversation has no [roomId] until its first message creates the room.
 class _Thread {
@@ -182,7 +190,9 @@ class TalqController extends ChangeNotifier {
     TalqClient client, {
     bool useNativeChat = false,
     bool showNativeBanners = true,
+    Future<String?> Function()? identityToken,
   }) : _client = client,
+       _identityToken = identityToken,
        _useCases = TalqUseCases.fromClient(client) {
     _loadCachedTheme();
     if (useNativeChat && NativeChat.isAvailable) {
@@ -192,6 +202,7 @@ class TalqController extends ChangeNotifier {
               apiKey: client.apiKey,
               httpUrl: client.httpUrl,
               showsBanners: showNativeBanners,
+              identityToken: identityToken == null ? null : _freshIdentity,
             )
             ..unread.addListener(notifyListeners)
             ..onBrandColor = ((hex) {
@@ -206,6 +217,22 @@ class TalqController extends ChangeNotifier {
     _connectionSubscription = client.connectionChanges.listen(
       _onConnectionChange,
     );
+  }
+
+  final Future<String?> Function()? _identityToken;
+
+  /// A token the app's server signed, or null to go by the email alone.
+  Future<String?> _freshIdentity() async {
+    try {
+      final token = await _identityToken?.call().timeout(
+        const Duration(seconds: 20),
+      );
+      return token == null || token.trim().isEmpty ? null : token.trim();
+    } catch (error) {
+      // Going by the email instead would show a customer an empty chat list.
+      debugPrint('[TalqController] no identity token: $error');
+      throw const _NoIdentityYet();
+    }
   }
 
   NativeChat? _native;
@@ -708,9 +735,10 @@ class TalqController extends ChangeNotifier {
       final deviceId = await AuthManager.getDeviceId();
       final deviceInfo = await DeviceInfoCollector.collect();
 
-      final result = await _useCases.initVisitor(
+      Future<QueryResult> ask(String? signed) => _useCases.initVisitor(
         deviceId: deviceId,
         platform: AuthManager.getPlatform(),
+        identityToken: signed,
         firstName: request.firstName,
         lastName: request.lastName,
         email: request.email,
@@ -728,6 +756,16 @@ class TalqController extends ChangeNotifier {
                 'os': deviceInfo['os'],
               },
       );
+      var signed = await _freshIdentity();
+      if (_disposed || epoch != _epoch) return false;
+      var result = await ask(signed);
+      if (signed != null &&
+          '${result.exception}'.contains('invalid identity token')) {
+        // it may have run out between being made and being used
+        signed = await _freshIdentity();
+        if (_disposed || epoch != _epoch) return false;
+        result = await ask(signed);
+      }
       if (_disposed || epoch != _epoch) return false;
       if (result.hasException) throw result.exception!;
 
@@ -742,7 +780,8 @@ class TalqController extends ChangeNotifier {
       // With a cached workspace there is something to show. Without one the
       // skeleton stays up instead of a row of empty cards.
       if (_workspace != null) _isInitialized = true;
-      if (TalqErrorMapper.isConnectionProblem(error)) {
+      if (error is _NoIdentityYet ||
+          TalqErrorMapper.isConnectionProblem(error)) {
         _setOffline(true);
         _retrySignIn();
       }

@@ -66,6 +66,26 @@ void main() {
 
   final iPhone = TargetPlatformVariant.only(TargetPlatform.iOS);
 
+  test('the iPhone chat gets the token the app signed', () async {
+    final native = NativeChat(
+      apiKey: 'lc_test',
+      httpUrl: 'http://localhost:4599/graphql',
+      showsBanners: true,
+      identityToken: () async => 'signed',
+    );
+    addTearDown(native.dispose);
+    final codec = NativeChat.channel.codec;
+    Object? answer;
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          NativeChat.channel.name,
+          codec.encodeMethodCall(const MethodCall('identityToken')),
+          (data) => answer = codec.decodeEnvelope(data!),
+        );
+    expect(answer, 'signed');
+    expect(sent('configure')['asksForIdentity'], isTrue);
+  });
+
   test('the server is the address without /graphql', () {
     expect(
       NativeChat.serverOf('https://talq-backend.fly.dev/graphql'),
@@ -84,6 +104,7 @@ void main() {
       'apiKey': 'lc_test',
       'server': 'http://localhost:4599',
       'banners': true,
+      'asksForIdentity': false,
     });
     expect(controller.totalUnreadCount, 2);
 

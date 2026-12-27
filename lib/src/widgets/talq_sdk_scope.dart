@@ -23,6 +23,12 @@ class TalqSdkScope extends StatefulWidget {
   /// (now: iPhone, from iOS 15). Set to false to keep the Dart pages there too.
   final bool useNativeChat;
 
+  /// Asked for a token your server signed, each time the chat signs the
+  /// customer in. See "Signed-in customers" in the README. Return null when there
+  /// is none, to go by the email alone. Throw when it could not be fetched, and
+  /// the chat tries again by itself.
+  final Future<String?> Function()? identityToken;
+
   const TalqSdkScope({
     super.key,
     required this.client,
@@ -31,6 +37,7 @@ class TalqSdkScope extends StatefulWidget {
     this.controller,
     this.showInAppNotifications = true,
     this.useNativeChat = true,
+    this.identityToken,
   });
 
   @override
@@ -54,6 +61,9 @@ class _TalqSdkScopeState extends State<TalqSdkScope>
           widget.client,
           useNativeChat: widget.useNativeChat,
           showNativeBanners: widget.showInAppNotifications,
+          identityToken: widget.identityToken == null
+              ? null
+              : () async => widget.identityToken?.call(),
         );
     if (widget.provideBloc) {
       _bloc = TalqBloc(controller: _controller);
