@@ -114,7 +114,7 @@ class FakeTalqServer {
         if (!query.contains(field)) continue;
         socket.add(
           jsonEncode({
-            'type': 'data',
+            'type': socket.protocol == _newer ? 'next' : 'data',
             'id': id,
             'payload': {
               'data': {
@@ -198,13 +198,17 @@ class FakeTalqServer {
     'pageInfo': ['hasNextPage', 'endCursor'],
   };
 
+  /// What the native SDKs speak. The Flutter one speaks the older one.
+  static const _newer = 'graphql-transport-ws';
+
   static String _now() => DateTime.now().toUtc().toIso8601String();
 
   Future<void> _handle(HttpRequest request) async {
     if (WebSocketTransformer.isUpgradeRequest(request)) {
       final socket = await WebSocketTransformer.upgrade(
         request,
-        protocolSelector: (protocols) => protocols.first,
+        protocolSelector: (protocols) =>
+            protocols.contains(_newer) ? _newer : protocols.first,
       );
       _serveLive(socket);
       return;
@@ -365,19 +369,20 @@ class FakeTalqServer {
   void _serveLive(WebSocket socket) {
     _sockets.add(socket);
     final subscriptions = _subscriptions[socket] = {};
-    final keepAlive = Timer.periodic(
-      const Duration(seconds: 10),
-      (_) => socket.add(jsonEncode({'type': 'ka'})),
-    );
+    final keepAlive = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (socket.protocol != _newer) socket.add(jsonEncode({'type': 'ka'}));
+    });
     socket.listen(
       (data) {
         final message = jsonDecode(data as String) as Map;
         switch (message['type']) {
           case 'connection_init':
             socket.add(jsonEncode({'type': 'connection_ack'}));
-          case 'start':
+          case 'ping':
+            socket.add(jsonEncode({'type': 'pong'}));
+          case 'start' || 'subscribe':
             subscriptions[message['id']] = message['payload']['query'];
-          case 'stop':
+          case 'stop' || 'complete':
             subscriptions.remove(message['id']);
         }
       },
