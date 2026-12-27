@@ -110,7 +110,7 @@ With go_router, listen to the router instead, so that tabs count too:
 
 ```dart
 router.routerDelegate.addListener(() {
-  final name = router.routerDelegate.currentConfiguration.last.route.name;
+  final name = router.routerDelegate.currentConfiguration.lastOrNull?.route.name;
   if (name != null) TalqChat.screen(context, name);
 });
 ```
