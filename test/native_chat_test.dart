@@ -18,7 +18,7 @@ void main() {
     opens = true;
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
+      (call) async => call.method == 'read' ? 'old-phone' : null,
     );
     messenger.setMockMethodCallHandler(NativeChat.channel, (call) async {
       calls.add(call);
@@ -64,9 +64,12 @@ void main() {
   Map<Object?, Object?> sent(String method) =>
       calls.lastWhere((call) => call.method == method).arguments as Map;
 
-  final iPhone = TargetPlatformVariant.only(TargetPlatform.iOS);
+  const phones = TargetPlatformVariant({
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+  });
 
-  test('the iPhone chat gets the token the app signed', () async {
+  test('the chat gets the token the app signed', () async {
     final native = NativeChat(
       apiKey: 'lc_test',
       httpUrl: 'http://localhost:4599/graphql',
@@ -100,11 +103,14 @@ void main() {
   testWidgets('sets up, signs in and counts unread', (tester) async {
     final context = await show(tester);
     final controller = context.read<TalqController>();
+    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
     expect(sent('configure'), {
       'apiKey': 'lc_test',
       'server': 'http://localhost:4599',
       'banners': true,
       'asksForIdentity': false,
+      // so nobody loses their chats in the update
+      if (isAndroid) 'earlierDeviceId': 'old-phone',
     });
     expect(controller.totalUnreadCount, 2);
 
@@ -126,7 +132,7 @@ void main() {
 
     await fromPhone('brandColor', '#6D28D9');
     expect(controller.theme.primaryColor, const Color(0xFF6D28D9));
-  }, variant: iPhone);
+  }, variant: phones);
 
   testWidgets('RoomsListView opens it and leaves the navigator', (
     tester,
@@ -143,7 +149,7 @@ void main() {
       expect(find.text('The app'), findsOneWidget);
       expect(Navigator.of(context).canPop(), isFalse);
     }
-  }, variant: iPhone);
+  }, variant: phones);
 
   testWidgets('a push message opens its conversation', (tester) async {
     final context = await show(tester);
@@ -151,21 +157,13 @@ void main() {
     await TalqChat.open(context, roomId: roomId);
     expect(sent('open')['roomId'], 'r1');
     expect(TalqChat.roomIdFrom({'type': 'transfer', 'roomId': ''}), isNull);
-  }, variant: iPhone);
+  }, variant: phones);
 
-  testWidgets(
-    'Android, and apps that ask for it, keep the Dart pages',
-    (tester) async {
-      final onPhone = defaultTargetPlatform == TargetPlatform.iOS;
-      final context = await show(tester, native: !onPhone);
-      expect(context.read<TalqController>().usesNativeChat, isFalse);
-      expect(calls, isEmpty);
-    },
-    variant: const TargetPlatformVariant({
-      TargetPlatform.android,
-      TargetPlatform.iOS,
-    }),
-  );
+  testWidgets('apps that ask for it keep the Dart pages', (tester) async {
+    final context = await show(tester, native: false);
+    expect(context.read<TalqController>().usesNativeChat, isFalse);
+    expect(calls, isEmpty);
+  }, variant: phones);
 
   testWidgets('tells which page of the app is open', (tester) async {
     await tester.pumpWidget(
@@ -210,5 +208,5 @@ void main() {
       ],
       ['Home', 'Cards fund card', 'Cards fund card', 'Home'],
     );
-  }, variant: iPhone);
+  }, variant: phones);
 }

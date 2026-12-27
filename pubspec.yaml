@@ -49,6 +49,9 @@ dev_dependencies:
 flutter:
   plugin:
     platforms:
+      android:
+        package: app.usetalq.talq_flutter
+        pluginClass: TalqFlutterPlugin
       ios:
         pluginClass: TalqFlutterPlugin
 

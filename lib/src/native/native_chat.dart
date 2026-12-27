@@ -3,14 +3,17 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// The chat written for the phone itself, which on iPhone takes the place of
-/// everything the Dart side does.
+import '../core/auth_manager.dart';
+
+/// The chat written for the phone itself, in Swift for iPhone and in Kotlin for
+/// Android. It takes the place of everything the Dart side does.
 class NativeChat {
   static const MethodChannel channel = MethodChannel('app.usetalq/talq');
 
-  /// iPhone only, until the one for Android is there.
   static bool get isAvailable =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android);
 
   final ValueNotifier<int> unread = ValueNotifier<int>(0);
   final Future<String?> Function()? identityToken;
@@ -50,6 +53,10 @@ class NativeChat {
   }
 
   Future<void> _configure(Map<String, Object?> values) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      // the native side can't read what the Dart chat kept
+      values['earlierDeviceId'] = await AuthManager.savedDeviceId();
+    }
     unread.value =
         await channel.invokeMethod<int>('configure', values) ?? unread.value;
   }

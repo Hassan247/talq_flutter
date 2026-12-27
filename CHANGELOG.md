@@ -1,12 +1,14 @@
 ## 2.0.0
 
-- iPhone: the chat is now a native one, written in Swift. It opens over your
-  app, in the workspace's own colour, and has photos, files, voice notes,
-  replies, reactions, ratings and help articles. Needs iOS 15.
+- The chat is now a native one: Swift on iPhone, Kotlin on Android, each with
+  its own phone's look and gestures. It opens over your app, in the workspace's
+  own colour, and has photos, files, voice notes, replies, reactions, ratings
+  and help articles. Needs iOS 15, or Android 7 (API 24) and Kotlin 2.0 or
+  later in `android/settings.gradle`.
 - `TalqSdkScope`, `TalqInitializeRequested`, `RoomsListView` and `TalqFAB` keep
   working as they are. New: `TalqChat.open(context)`, which also takes a
   `roomId`, `TalqChat.close(context)` and `TalqChat.roomIdFrom(pushData)`.
-- On iPhone, `TalqController` no longer holds messages, rooms or articles; the
+- `TalqController` no longer holds messages, rooms or articles; the
   native chat does. Apps that build their own chat pages from it can keep the
   Dart one with `TalqSdkScope(useNativeChat: false)`.
 - New: agents can see which screen of your app a customer is on, and the ones
@@ -14,7 +16,6 @@
   `TalqChat.screen(context, 'Send money')`. Only names are sent.
 - New: signed-in customers. `TalqSdkScope(identityToken: ...)` is asked for a
   token your server signed, so a customer has the same chats on every device.
-- Android keeps the Dart chat for now.
 - Messages sent without a connection wait and send themselves; signing in,
   reconnecting and switching customers are more reliable on both.
 

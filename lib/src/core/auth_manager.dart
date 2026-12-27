@@ -36,6 +36,15 @@ class AuthManager {
     await _storage.write(key: _deviceIdKey, value: newDeviceId);
   }
 
+  /// The device ID an earlier version kept, if there is one
+  static Future<String?> savedDeviceId() async {
+    try {
+      return await _storage.read(key: _deviceIdKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Gets or generates a unique device ID
   static Future<String> getDeviceId() async {
     String? deviceId = await _storage.read(key: _deviceIdKey);

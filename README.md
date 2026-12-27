@@ -79,7 +79,7 @@ final roomId = TalqChat.roomIdFrom(message.data);
 if (roomId != null) TalqChat.open(context, roomId: roomId);
 ```
 
-On iPhone the chat covers your app instead of being one of its pages. If your
+The chat covers your app instead of being one of its pages. If your
 app locks itself, call `TalqChat.close(context)` when it does.
 
 ### 4. Identify visitors (optional)
@@ -210,7 +210,7 @@ TalqSdkScope(
 
 ## Platform Setup
 
-**Android** — No additional setup required. Internet permission is included by default.
+**Android** — Needs Android 7 (API 24) or later, `compileSdk 36`, and Kotlin 2.0 or later in `android/settings.gradle`. No permissions to add.
 
 **iOS** — Needs iOS 15 or later. Add camera and photo library permissions to `Info.plist` if you want file attachments:
 
