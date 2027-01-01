@@ -47,7 +47,9 @@ final class Guide {
 
     private func chat(_ thread: ChatThread, writes: Bool) -> ChatHost {
         let store = store
-        let page = ChatHost(AnyView(Dressed(store: store) { ChatScreen(store: store, thread: thread, guide: self, startsWriting: writes) }))
+        let arrival = writes ? Arrival() : nil
+        let page = ChatHost(AnyView(Dressed(store: store) { ChatScreen(store: store, thread: thread, guide: self, arrival: arrival) }))
+        page.arrival = arrival
         page.navigationItem.titleView = BarView(maxWidth: 236, changes: [store.objectWillChange, thread.objectWillChange]) {
             Dressed(store: store) { ChatTitle(store: store, thread: thread) }
         }
@@ -93,8 +95,24 @@ class PageHost: UIHostingController<AnyView> {
     }
 }
 
+/// Whether a page has finished sliding in. A keyboard asked for before then
+/// slides in from the side after it, instead of coming up from the bottom.
+@MainActor
+final class Arrival: ObservableObject {
+    @Published fileprivate(set) var isHere = false
+}
+
 /// A chat page, told apart from the others.
-final class ChatHost: PageHost {}
+final class ChatHost: PageHost {
+    fileprivate var arrival: Arrival?
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // once only: coming back to the page leaves the keyboard as it was
+        arrival?.isHere = true
+        arrival = nil
+    }
+}
 
 /// Gives a page the company's colours, and changes them when the company does.
 struct Dressed<Content: View>: View {

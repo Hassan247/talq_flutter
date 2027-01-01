@@ -1,3 +1,4 @@
+import Combine
 import QuickLook
 import SwiftUI
 
@@ -6,7 +7,8 @@ struct ChatScreen: View {
     @ObservedObject var store: ChatStore
     @ObservedObject var thread: ChatThread
     let guide: Guide
-    var startsWriting = false
+    /// Set for a new chat, which brings the keyboard up once its page is in place.
+    var arrival: Arrival?
 
     @StateObject private var stage = MessageStage()
     @StateObject private var scroll = ScrollWatch()
@@ -85,7 +87,9 @@ struct ChatScreen: View {
             touches.onHold = { row, handle in stage.raise(row, handle) }
             touches.onReply = { message in reply(message) }
             scroll.dayAtTop = { [weak touches] in touches?.day(below: 120) }
-            if startsWriting, thread.messages.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focusRequest += 1 } }
+        }
+        .onReceive(arrival?.$isHere.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { isHere in
+            if isHere, thread.messages.isEmpty { focusRequest += 1 }
         }
         .onDisappear {
             thread.left()
